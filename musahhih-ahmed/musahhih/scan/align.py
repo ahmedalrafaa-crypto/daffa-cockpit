@@ -162,12 +162,87 @@ def analyze(image: np.ndarray) -> Analysis:
     if similarity is None:
         return Analysis(code, fit_page(image), False)
     scale = float(np.sqrt(abs(np.linalg.det(similarity[:, :2]))))
-    found_mm, found_px = [], []
-    for center in _MARK_CENTERS_MM:
-        predicted = similarity @ np.float32([center[0], center[1], 1.0])
-        hit = _find_mark(gray, predicted, scale, 12)
-        if hit is not None:
-            found_mm.append(center)
-            found_px.append(hit)
-    warped, ok = _warp(image, found_mm, found_px, similarity)
+    qr_px = _order(points)
+    # مربعات تحديد الموضع داخل الرمز تشبه مربعات الزوايا؛ نخفيها كي لا تُحسب منها
+    centre = qr_px.mean(axis=0)
+    margin = qr_px + (qr_px - centre) * 0.15
+    gray = gray.copy()
+    cv2.fillConvexPoly(gray, margin.astype(np.int32), 255)
+    hits: dict[int, np.ndarray] = {}
+    for _ in range(3):  # كل مربع يُعثر عليه يحسّن توقّع مواضع الباقي (مهم مع الميل الكبير)
+        for index, center in enumerate(_MARK_CENTERS_MM):
+            if index in hits:
+                continue
+            predicted = similarity @ np.float32([center[0], center[1], 1.0])
+            hit = _find_mark(gray, predicted, scale, 12 if hits else 22)
+            if hit is not None:
+                hits[index] = hit
+        if len(hits) == 4 or not hits:
+            break
+        refined = _similarity(qr_px, [_MARK_CENTERS_MM[i] for i in hits], list(hits.values()))
+        if refined is None:
+            break
+        similarity = refined
+    found_mm = [_MARK_CENTERS_MM[i] for i in sorted(hits)]
+    found_px = [hits[i] for i in sorted(hits)]
+    if len(found_px) >= 3 and _consistent(found_mm, found_px):
+        warped, ok = _warp(image, found_mm, found_px, similarity)
+        return Analysis(code, warped, ok)
+    if found_px:  # ورقة مائلة خرجت بعض زواياها من حدود المسح: نكمل بأركان الرمز نفسه
+        matrix = _fit_with_qr(qr_px, found_mm, found_px, scale)
+        if matrix is not None:
+            warped = cv2.warpAffine(image, matrix, (OUT_W, OUT_H), flags=cv2.INTER_LINEAR, borderValue=WHITE)
+            return Analysis(code, warped, True)
+    warped, ok = _warp(image, [], [], similarity)
     return Analysis(code, warped, ok)
+
+
+def _similarity(qr_px: np.ndarray, found_mm: list, found_px: list):
+    """تحويل (مم ← بكسل الصورة) من أركان الرمز والمربعات الموجودة."""
+    return _ls_similarity(_QR_MM, qr_px, np.float32(found_mm), np.float32(found_px))
+
+
+def _ls_similarity(qr_src, qr_dst, mark_src, mark_dst):
+    """تحويل تشابه (دوران + مقياس + إزاحة) بالمربعات الصغرى الموزونة.
+
+    أركان الرمز متقاربة فوزنها مجتمعةً يعادل مربعاً واحداً؛ المربعات البعيدة تحسم الدوران.
+    """
+    src = np.vstack([qr_src, mark_src]).astype(np.float64)
+    dst = np.vstack([qr_dst, mark_dst]).astype(np.float64)
+    weights = np.concatenate([np.full(len(qr_src), 0.25), np.full(len(mark_src), 1.0)])
+    rows, rhs, w = [], [], []
+    for (x, y), (u, v), k in zip(src, dst, weights):
+        rows += [[x, -y, 1, 0], [y, x, 0, 1]]
+        rhs += [u, v]
+        w += [k, k]
+    sw = np.sqrt(np.float64(w))[:, None]
+    solution, *_ = np.linalg.lstsq(np.float64(rows) * sw, np.float64(rhs) * sw[:, 0], rcond=None)
+    a, b, tx, ty = solution
+    return np.float32([[a, -b, tx], [b, a, ty]])
+
+
+def _consistent(found_mm: list, found_px: list) -> bool:
+    """المسافات بين المربعات الموجودة يجب أن تطابق مسافاتها على الورقة بمقياس واحد."""
+    mm, px = np.float32(found_mm), np.float32(found_px)
+    ratios = [np.linalg.norm(px[i] - px[j]) / np.linalg.norm(mm[i] - mm[j])
+              for i in range(len(mm)) for j in range(i + 1, len(mm))]
+    return max(ratios) / min(ratios) < 1.03
+
+
+MAX_RESIDUAL_MM = 1.2
+
+
+def _fit_with_qr(qr_px: np.ndarray, found_mm: list, found_px: list, scale: float):
+    """مصفوفة (صورة ← مقاس قانوني) من أركان الرمز الأربعة مع مربع زاوية أو اثنين.
+
+    المربعات البعيدة عن الرمز تضبط الدوران والمقياس بدقة. تُقبل فقط إن انطبقت النقاط كلها
+    على التحويل بخطأ صغير، وإلا تبقى الورقة «غير مقوَّمة» للعرض فقط.
+    """
+    src = np.vstack([qr_px, np.float32(found_px)]).astype(np.float32)
+    dst = np.vstack([_QR_MM, np.float32(found_mm)]).astype(np.float32) * PX_PER_MM
+    matrix = _ls_similarity(qr_px, _QR_MM * PX_PER_MM, np.float32(found_px), np.float32(found_mm) * PX_PER_MM)
+    mapped = cv2.transform(src[None], matrix)[0]
+    residual = np.linalg.norm(mapped - dst, axis=1).max() / PX_PER_MM
+    marks_ok = residual <= MAX_RESIDUAL_MM
+    s = float(np.sqrt(abs(np.linalg.det(matrix[:, :2]))))  # يجب أن يقارب PX_PER_MM / scale
+    return matrix if marks_ok and abs(s * scale / PX_PER_MM - 1) < 0.15 else None

@@ -172,3 +172,44 @@ def test_promote_duplicate_and_delete_promotes_next(setup, tmp_path):
     assert (scans.get(a.id).status, scans.get(b.id).status) == (DUPLICATE, MATCHED)
     scans.delete(b.id)
     assert scans.get(a.id).status == MATCHED and not b.path.exists()
+
+
+def _skew_clipped(image, angle):
+    """ميل كبير على ماسح بحجم الورقة: تخرج زاويتان من حدود المسح."""
+    h, w = image.shape[:2]
+    matrix = cv2.getRotationMatrix2D((w / 2, h / 2), angle, 1.0)
+    return cv2.warpAffine(image, matrix, (w, h), borderValue=(255, 255, 255))
+
+
+def _corner_dark(image, index):
+    x, y = g.corner_marks()[index]
+    cx, cy = round((x + g.CORNER_SIZE / 2) * align.PX_PER_MM), round((y + g.CORNER_SIZE / 2) * align.PX_PER_MM)
+    r = round(0.8 * align.PX_PER_MM)
+    return cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)[cy - r:cy + r, cx - r:cx + r].max() < 90
+
+
+@pytest.mark.parametrize("angle", [5.0, -6.0])
+def test_large_skew_with_corners_outside_scan_still_aligns(setup, angle):
+    exam, pages, scans, store = setup
+    result = align.analyze(_skew_clipped(_rasterize_one(pages[0]), angle))
+    assert result.code is not None and result.aligned
+    # المربعات التي بقيت داخل المسح تقع في مواضعها بدقة أقل من 1 ملم
+    assert sum(_corner_dark(result.image, i) for i in range(4)) >= 2
+
+
+def _rasterize_one(page):
+    return cv2.resize(page, None, fx=200 / 150, fy=200 / 150, interpolation=cv2.INTER_CUBIC)
+
+
+def test_realign_fixes_stored_unaligned_pages(setup):
+    exam, pages, scans, store = setup
+    skewed = _skew_clipped(_rasterize_one(pages[0]), 5.0)
+    code = align.analyze(skewed).code
+    scan = scans.add(exam, "مسح.pdf — صفحة 1", importer.encode_jpeg(skewed), code.student_id, code.page, False)
+    blank = scans.add(exam, "مسح.pdf — صفحة 2", importer.encode_jpeg(np.full((800, 600, 3), 255, np.uint8)),
+                      code.student_id, 2, False)
+    fixed, total = importer.realign(scans, exam)
+    assert (fixed, total) == (1, 2)
+    assert scans.get(scan.id).aligned and not scans.get(blank.id).aligned
+    stored = importer.read_image(scans.get(scan.id).path)
+    assert stored.shape[:2] == (align.OUT_H, align.OUT_W)

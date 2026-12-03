@@ -122,6 +122,9 @@ class ScanPage(QWidget):
         self.assign_button.clicked.connect(self._assign)
         self.promote_button = QPushButton("اعتماد المكررة بدل الأصل")
         self.promote_button.clicked.connect(self._promote)
+        self.realign_button = QPushButton("إعادة تقويم غير المقوَّمة")
+        self.realign_button.setToolTip("محاولة جديدة لتقويم الأوراق غير المقوَّمة المحفوظة، دون إعادة الاستيراد")
+        self.realign_button.clicked.connect(self._realign)
         self.delete_button = QPushButton("حذف المحدد")
         self.delete_button.setObjectName("danger")
         self.delete_button.clicked.connect(self._delete)
@@ -136,7 +139,7 @@ class ScanPage(QWidget):
         self.confirm_button.setObjectName("primary")
         self.confirm_button.clicked.connect(self._confirm)
         # صفان حتى لا تُقصّ نصوص الأزرار: أدوات الورقة المحددة، ثم الحذف وتأكيد الاكتمال
-        for b in (self.view_button, self.assign_button, self.promote_button):
+        for b in (self.view_button, self.assign_button, self.promote_button, self.realign_button):
             row.addWidget(b)
         row.addStretch()
         root.addLayout(row)
@@ -227,6 +230,7 @@ class ScanPage(QWidget):
         self.delete_button.setEnabled(count > 0)
         self.delete_button.setText(f"حذف المحدد ({count})" if count > 1 else "حذف المحدد")
         self.delete_file_button.setEnabled(scan is not None)
+        self.realign_button.setEnabled(has_exam and self.scans.summary(self._exam_id()).misaligned > 0)
         self.delete_all_button.setEnabled(has_exam and bool(self.scans.pages(self._exam_id())))
         self.confirm_button.setEnabled(has_exam and self.scans.summary(self._exam_id()).total > 0)
 
@@ -270,6 +274,33 @@ class ScanPage(QWidget):
         if r.failed_files:
             lines.append("تعذر قراءة: " + "، ".join(r.failed_files))
         dialogs.info(self, "\n".join(lines))
+
+    def _realign(self) -> None:
+        exam_id = self._exam_id()
+        progress = QProgressDialog("جارٍ تقويم الأوراق…", "إيقاف", 0, 100, self)
+        progress.setWindowTitle("إعادة التقويم")
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.setMinimumDuration(0)
+
+        def report(done: int, total: int) -> bool:
+            progress.setMaximum(max(total, 1))
+            progress.setValue(done)
+            QApplication.processEvents()
+            return not progress.wasCanceled()
+
+        result: list = []
+        ok = self._try(lambda: result.append(importer.realign(self.scans, exam_id, report)))
+        progress.close()
+        self._load()
+        if not ok:
+            return
+        fixed, total = result[0]
+        text = f"قُوِّمت {fixed} من {total} ورقة."
+        if fixed < total:
+            text += ("\nالباقية تبقى صالحة للتصحيح بالدرجات، وتُعرض كاملة بدل قصّ السؤال.\n"
+                     "غالباً خرجت مربعات زواياها السوداء من حدود المسح بسبب ميل كبير؛ "
+                     "إن أردت، أعد مسحها مستقيمة ثم احذف القديمة.")
+        dialogs.info(self, text)
 
     def _view(self) -> None:
         scan = self._selected()

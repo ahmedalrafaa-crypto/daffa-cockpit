@@ -132,6 +132,28 @@ def assign_manually(scans: ScanStore, scan_id: int, student_id: int, page: int) 
         scans.replace_image(scan_id, encode_jpeg(analysis.image), True)
 
 
+def realign(scans: ScanStore, exam_id: int,
+            progress: Callable[[int, int], bool] | None = None) -> tuple[int, int]:
+    """يعيد محاولة تقويم الأوراق «غير المقوَّمة» المحفوظة دون إعادة استيرادها.
+
+    تُستبدل الصورة فقط إن نجح التقويم وكان رمزها لنفس الطالب والصفحة. يعيد (نجح، الكل).
+    """
+    pending = [p for p in scans.pages(exam_id) if p.status != UNKNOWN and not p.aligned]
+    fixed = 0
+    for done, scan in enumerate(pending, start=1):
+        image = read_image(scan.path)
+        if image is not None:
+            analysis = align.analyze(image)
+            code = analysis.code
+            if (analysis.aligned and code is not None and code.exam_id == exam_id
+                    and code.student_id == scan.student_id and code.page == scan.page):
+                scans.replace_image(scan.id, encode_jpeg(analysis.image), True)
+                fixed += 1
+        if progress and not progress(done, len(pending)):
+            break
+    return fixed, len(pending)
+
+
 def rotate_half_turn(scans: ScanStore, scan_id: int) -> None:
     """يدوّر صورة ورقة غير مقوَّمة 180° (ورقة أُدخلت مقلوبة ولم يُقرأ رمزها)."""
     scan = scans.get(scan_id)
