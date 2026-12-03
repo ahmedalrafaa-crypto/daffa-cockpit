@@ -403,6 +403,10 @@ class ExamStore:
         """يعيد الامتحان مسودة. الأوراق المطبوعة سابقاً تصبح غير صالحة."""
         if self.conn.execute("SELECT COUNT(*) FROM scan_pages WHERE exam_id = ?", (exam_id,)).fetchone()[0]:
             raise AppError("لا يمكن إلغاء اعتماد امتحان استُوردت له أوراق ممسوحة.")
+        if self.conn.execute("SELECT COUNT(*) FROM marks WHERE exam_id = ?", (exam_id,)).fetchone()[0]:
+            # الدرجات مربوطة بفروع الامتحان؛ تعديل الأسئلة بعد إلغاء الاعتماد يقطعها عن فروعها
+            raise AppError("لا يمكن إلغاء اعتماد امتحان له درجات محفوظة، حمايةً للدرجات. "
+                           "يمكنك إنشاء امتحان جديد بدلاً منه.")
         with self.conn:
             self.conn.execute("DELETE FROM exam_students WHERE exam_id = ?", (exam_id,))
             self.conn.execute("DELETE FROM layout_boxes WHERE exam_id = ?", (exam_id,))

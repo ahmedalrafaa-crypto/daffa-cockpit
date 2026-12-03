@@ -81,17 +81,30 @@ class ScanPage(QWidget):
         self.summary.setWordWrap(True)
         root.addWidget(self.summary)
 
-        self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(["الحالة", "الطالب", "الصفحة", "المصدر", "ملاحظة"])
+        show = QHBoxLayout()
+        show.addWidget(QLabel("عرض:"))
+        self.filter_box = QComboBox()
+        self.filter_box.addItem("ما يحتاج مراجعة فقط", "review")
+        self.filter_box.addItem("كل الأوراق المستوردة", "all")
+        self.filter_box.currentIndexChanged.connect(lambda *_: self._load())
+        show.addWidget(self.filter_box)
+        hint = QLabel("لتحديد عدة أوراق: Ctrl أو Shift مع النقر")
+        hint.setObjectName("pageHint")
+        show.addWidget(hint)
+        show.addStretch()
+        root.addLayout(show)
+
+        self.table = QTableWidget(0, 6)
+        self.table.setHorizontalHeaderLabels(["ت", "الحالة", "الطالب", "الصفحة", "المصدر", "ملاحظة"])
         self.table.verticalHeader().setVisible(False)
         self.table.setAlternatingRowColors(True)
         self.table.setShowGrid(False)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
         self.table.itemSelectionChanged.connect(self._update_buttons)
         self.table.itemDoubleClicked.connect(lambda *_: self._view())
         root.addWidget(self.table, 1)
@@ -109,13 +122,27 @@ class ScanPage(QWidget):
         self.assign_button.clicked.connect(self._assign)
         self.promote_button = QPushButton("اعتماد المكررة بدل الأصل")
         self.promote_button.clicked.connect(self._promote)
-        self.delete_button = QPushButton("حذف الورقة")
+        self.delete_button = QPushButton("حذف المحدد")
         self.delete_button.setObjectName("danger")
         self.delete_button.clicked.connect(self._delete)
+        self.delete_file_button = QPushButton("حذف أوراق هذا الملف")
+        self.delete_file_button.setObjectName("danger")
+        self.delete_file_button.setToolTip("كل الصفحات التي جاءت من ملف المسح نفسه الذي منه الورقة المحددة")
+        self.delete_file_button.clicked.connect(self._delete_file)
+        self.delete_all_button = QPushButton("حذف جميع الأوراق")
+        self.delete_all_button.setObjectName("danger")
+        self.delete_all_button.clicked.connect(self._delete_all)
         self.confirm_button = QPushButton("تأكيد اكتمال الاستيراد")
         self.confirm_button.setObjectName("primary")
         self.confirm_button.clicked.connect(self._confirm)
-        for b in (self.view_button, self.assign_button, self.promote_button, self.delete_button):
+        # صفان حتى لا تُقصّ نصوص الأزرار: أدوات الورقة المحددة، ثم الحذف وتأكيد الاكتمال
+        for b in (self.view_button, self.assign_button, self.promote_button):
+            row.addWidget(b)
+        row.addStretch()
+        root.addLayout(row)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        for b in (self.delete_button, self.delete_file_button, self.delete_all_button):
             row.addWidget(b)
         row.addStretch()
         row.addWidget(self.confirm_button)
@@ -142,11 +169,14 @@ class ScanPage(QWidget):
     def _exam_id(self) -> int | None:
         return self.exam.currentData()
 
+    def _selected_ids(self) -> list[int]:
+        rows = sorted({i.row() for i in self.table.selectedIndexes()})
+        return [self.table.item(r, 0).data(Qt.ItemDataRole.UserRole) for r in rows]
+
     def _selected(self):
-        row = self.table.currentRow()
-        if row < 0 or not self.table.selectedIndexes():
-            return None
-        return self.scans.get(self.table.item(row, 0).data(Qt.ItemDataRole.UserRole))
+        """الورقة المحددة إن كانت واحدة فقط (للعرض والتعيين والاعتماد)."""
+        ids = self._selected_ids()
+        return self.scans.get(ids[0]) if len(ids) == 1 else None
 
     def _load(self) -> None:
         exam_id = self._exam_id()
@@ -158,11 +188,12 @@ class ScanPage(QWidget):
             return
         names = {s.student_id: s.full_name for s in self.store.exam_students(exam_id)}
         pages = self.scans.pages(exam_id)
-        review = [p for p in pages if p.status != MATCHED or not p.aligned]
-        self.table.setRowCount(len(review))
-        for r, p in enumerate(review):
+        if self.filter_box.currentData() == "review":
+            pages = [p for p in pages if p.status != MATCHED or not p.aligned]
+        self.table.setRowCount(len(pages))
+        for r, p in enumerate(pages):
             status = STATUS_TEXT[p.status] + ("" if p.aligned or p.status == UNKNOWN else " (غير مقوَّمة)")
-            cells = (status, names.get(p.student_id, "—"), str(p.page or "—"), p.source, p.note)
+            cells = (str(p.seq), status, names.get(p.student_id, "—"), str(p.page or "—"), p.source, p.note)
             for c, value in enumerate(cells):
                 item = QTableWidgetItem(value)
                 item.setData(Qt.ItemDataRole.UserRole, p.id)
@@ -192,7 +223,11 @@ class ScanPage(QWidget):
         self.view_button.setEnabled(scan is not None)
         self.assign_button.setEnabled(scan is not None)
         self.promote_button.setEnabled(scan is not None and scan.status == DUPLICATE)
-        self.delete_button.setEnabled(scan is not None)
+        count = len(self._selected_ids())
+        self.delete_button.setEnabled(count > 0)
+        self.delete_button.setText(f"حذف المحدد ({count})" if count > 1 else "حذف المحدد")
+        self.delete_file_button.setEnabled(scan is not None)
+        self.delete_all_button.setEnabled(has_exam and bool(self.scans.pages(self._exam_id())))
         self.confirm_button.setEnabled(has_exam and self.scans.summary(self._exam_id()).total > 0)
 
     def _try(self, action) -> bool:
@@ -257,11 +292,44 @@ class ScanPage(QWidget):
         if scan and self._try(lambda: self.scans.promote(scan.id)):
             self._load()
 
+    def _confirm_delete(self, ids: list[int], what: str) -> bool:
+        """تأكيد الحذف مع العدد، وتنبيه إن كان لأصحاب هذه الأوراق درجات محفوظة."""
+        exam_id = self._exam_id()
+        graded = self.scans.graded_students(exam_id, ids)
+        names = {s.student_id: s.full_name for s in self.store.exam_students(exam_id)}
+        text = f"هل تريد حذف {what} ({len(ids)} ورقة) مع صورها؟\nلا يمكن التراجع عن الحذف."
+        if graded:
+            text += ("\n\nتنبيه: لهؤلاء درجات محفوظة: " + "، ".join(names.get(s, "") for s in graded[:6])
+                     + (" …" if len(graded) > 6 else "")
+                     + ".\nالدرجات لا تُحذف، لكنهم سيظهرون بلا أوراق حتى تعيد استيراد أوراقهم.")
+        return dialogs.confirm(self, text, yes="حذف")
+
     def _delete(self) -> None:
+        ids = self._selected_ids()
+        if ids and self._confirm_delete(ids, "الأوراق المحددة" if len(ids) > 1 else "هذه الورقة"):
+            self.scans.delete_many(ids)
+            self._load()
+
+    def _delete_file(self) -> None:
         scan = self._selected()
-        if scan and dialogs.confirm(self, "هل تريد حذف هذه الورقة وصورتها؟", yes="حذف"):
-            if self._try(lambda: self.scans.delete(scan.id)):
-                self._load()
+        if scan is None:
+            return
+        name = self.scans.source_file(scan)
+        ids = [p.id for p in self.scans.pages(self._exam_id()) if self.scans.source_file(p) == name]
+        if self._confirm_delete(ids, f"كل أوراق الملف «{name}»"):
+            self.scans.delete_many(ids)
+            self._load()
+
+    def _delete_all(self) -> None:
+        exam_id = self._exam_id()
+        ids = [p.id for p in self.scans.pages(exam_id)]
+        if not ids or not self._confirm_delete(ids, "جميع الأوراق المستوردة لهذا الامتحان"):
+            return
+        if not dialogs.confirm(self, f"تأكيد أخير: سيُحذف {len(ids)} ورقة. هل أنت متأكد؟", yes="نعم، احذف الكل"):
+            return
+        self.scans.delete_all(exam_id)
+        self._load()
+        dialogs.info(self, "حُذفت جميع الأوراق المستوردة. يمكنك استيراد ملفات المسح من جديد.")
 
     def _confirm(self) -> None:
         exam_id = self._exam_id()

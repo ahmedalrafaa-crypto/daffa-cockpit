@@ -198,6 +198,39 @@ class ScanStore:
             self._unconfirm(scan.exam_id)
         scan.path.unlink(missing_ok=True)
 
+    # ---------- الحذف الجماعي (استيراد خاطئ) ----------
+    @staticmethod
+    def source_file(scan: ScanPage) -> str:
+        """اسم ملف المسح الذي جاءت منه الورقة («scan.pdf — صفحة 3» ← «scan.pdf»)."""
+        return scan.source.split(" — صفحة ")[0]
+
+    def sources(self, exam_id: int) -> dict[str, int]:
+        """ملفات المسح المستوردة لهذا الامتحان وعدد صفحات كل منها."""
+        counts: dict[str, int] = {}
+        for scan in self.pages(exam_id):
+            name = self.source_file(scan)
+            counts[name] = counts.get(name, 0) + 1
+        return counts
+
+    def graded_students(self, exam_id: int, scan_ids: list[int]) -> list[int]:
+        """الطلاب الذين لهم درجات محفوظة وستُحذف بعض أوراقهم (للتنبيه قبل الحذف)."""
+        students = {self.get(i).student_id for i in scan_ids} - {None}
+        graded = {r[0] for r in self.conn.execute(
+            "SELECT DISTINCT student_id FROM marks WHERE exam_id = ? AND status = 'graded'", (exam_id,))}
+        return sorted(students & graded)
+
+    def delete_many(self, scan_ids: list[int]) -> int:
+        """يحذف أوراقاً محددة وصورها. الدرجات المحفوظة لا تُحذف؛ تعود بإعادة استيراد الأوراق."""
+        for scan_id in scan_ids:
+            self.delete(scan_id)
+        return len(scan_ids)
+
+    def delete_source(self, exam_id: int, file_name: str) -> int:
+        return self.delete_many([p.id for p in self.pages(exam_id) if self.source_file(p) == file_name])
+
+    def delete_all(self, exam_id: int) -> int:
+        return self.delete_many([p.id for p in self.pages(exam_id)])
+
     def delete_duplicates(self, exam_id: int) -> int:
         duplicates = self.pages(exam_id, DUPLICATE)
         for scan in duplicates:
