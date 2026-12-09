@@ -87,6 +87,31 @@ def approve(store: ExamStore, roster: Roster, exam_id: int,
     return final
 
 
+def late_students(store: ExamStore, roster: Roster, exam_id: int) -> list[ExamStudent]:
+    """طلاب الشعبة الذين أُضيفوا بعد اعتماد الامتحان فليسوا ضمنه."""
+    exam = store.get_exam(exam_id)
+    present = {s.student_id for s in store.exam_students(exam_id)}
+    return [ExamStudent(s.id, s.full_name) for s in roster.list_students(exam.section_id) if s.id not in present]
+
+
+def add_late_students(store: ExamStore, roster: Roster, exam_id: int, student_ids: list[int] | None = None) -> Path:
+    """يضيف الطلاب الجدد للامتحان المعتمد وينشئ ملف أوراقهم فقط (بالتخطيط نفسه). يعيد مسار الملف."""
+    from datetime import datetime
+    exam = store.get_exam(exam_id)
+    if not exam.approved:
+        raise AppError("الامتحان غير معتمد بعد؛ طلاب الشعبة كلهم يُضافون تلقائياً عند الاعتماد.")
+    students = [s for s in late_students(store, roster, exam_id)
+                if student_ids is None or s.student_id in student_ids]
+    if not students:
+        raise AppError("لا يوجد في الشعبة طلاب جدد خارج هذا الامتحان.")
+    final = paths.exam_dir(exam_id) / f"sheets-new-{datetime.now():%Y%m%d-%H%M%S}.pdf"
+    tmp = final.with_suffix(".tmp")
+    _render(SheetRenderer(exam, store.questions(exam_id)), tmp, students)
+    _replace(tmp, final)
+    store.add_late_students(exam_id, students)
+    return final
+
+
 def sheets_path(store: ExamStore, exam_id: int) -> Path:
     exam = store.get_exam(exam_id)
     path = paths.data_dir() / (exam.sheets_file or "")

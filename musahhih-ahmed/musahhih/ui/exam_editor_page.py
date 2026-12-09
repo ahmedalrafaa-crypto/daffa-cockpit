@@ -100,9 +100,11 @@ class ExamEditorPage(QWidget):
         self.approve = _button("اعتماد الامتحان وإنشاء أوراق الطلاب", self._approve, "primary")
         self.open_sheets = _button("فتح أوراق الطلاب للطباعة", self._open_sheets, "primary")
         self.alignment = _button("اختبار محاذاة الطباعة", self._alignment)
+        self.late_button = _button("أوراق الطلاب الجدد", self._late_students)
+        self.late_button.setToolTip("طلاب أُضيفوا للشعبة بعد الاعتماد: يُضافون للامتحان وتُنشأ أوراقهم فقط")
         self.import_scans = _button("استيراد الأوراق الممسوحة", self.import_requested.emit)
         self.unapprove = _button("إلغاء الاعتماد", self._unapprove, "danger")
-        for b in (self.preview, self.approve, self.open_sheets, self.alignment, self.import_scans):
+        for b in (self.preview, self.approve, self.open_sheets, self.late_button, self.alignment, self.import_scans):
             row.addWidget(b)
         row.addStretch()
         row.addWidget(self.unapprove)
@@ -191,6 +193,7 @@ class ExamEditorPage(QWidget):
         self.approve.setVisible(draft)
         self.open_sheets.setVisible(not draft)
         self.alignment.setVisible(not draft)
+        self.late_button.setVisible(not draft)
         self.import_scans.setVisible(not draft)
         self.unapprove.setVisible(not draft)
 
@@ -366,6 +369,25 @@ class ExamEditorPage(QWidget):
     def _open_sheets(self) -> None:
         result: list[Path] = []
         if self._try(lambda: result.append(workflow.sheets_path(self.store, self.exam_id))):
+            self._open_file(result[0])
+
+    def _late_students(self) -> None:
+        late: list = []
+        if not self._try(lambda: late.extend(workflow.late_students(self.store, self.roster, self.exam_id))):
+            return
+        if not late:
+            dialogs.info(self, "كل طلاب الشعبة ضمن هذا الامتحان؛ لا يوجد طلاب جدد.")
+            return
+        names = "، ".join(s.full_name for s in late)
+        if not dialogs.confirm(
+            self,
+            f"طلاب أُضيفوا للشعبة بعد اعتماد الامتحان ({len(late)}):\n{names}\n\n"
+            "سيُضافون للامتحان ويُنشأ ملف بأوراقهم فقط لطباعتها. أوراق بقية الطلاب لا تتغير.",
+            yes="إضافة وإنشاء أوراقهم", no="تراجع",
+        ):
+            return
+        result: list[Path] = []
+        if self._try(lambda: result.append(workflow.add_late_students(self.store, self.roster, self.exam_id))):
             self._open_file(result[0])
 
     def _alignment(self) -> None:

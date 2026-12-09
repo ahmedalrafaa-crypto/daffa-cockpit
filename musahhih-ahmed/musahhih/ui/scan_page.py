@@ -20,13 +20,17 @@ STATUS_TEXT = {MATCHED: "مطابقة", DUPLICATE: "مكررة", UNKNOWN: "غي�
 
 
 class AssignDialog(QDialog):
-    def __init__(self, parent, students, page_count: int):
+    def __init__(self, parent, students, page_count: int, late=()):
         super().__init__(parent)
         self.setWindowTitle("تعيين الورقة لطالب")
         form = QFormLayout()
         self.student = QComboBox()
         for s in students:
             self.student.addItem(s.full_name, s.student_id)
+        # طلاب أُضيفوا للشعبة بعد الاعتماد: يُضافون للامتحان عند التعيين
+        self.late_ids = {s.student_id for s in late}
+        for s in late:
+            self.student.addItem(f"{s.full_name} (جديد — يُضاف للامتحان)", s.student_id)
         self.page = QSpinBox()
         self.page.setRange(1, max(page_count, 1))
         form.addRow("الطالب:", self.student)
@@ -312,11 +316,21 @@ class ScanPage(QWidget):
         if not scan:
             return
         exam_id = self._exam_id()
-        dialog = AssignDialog(self, self.store.exam_students(exam_id), self.store.page_count(exam_id))
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            if self._try(lambda: importer.assign_manually(self.scans, scan.id, dialog.student.currentData(),
-                                                         dialog.page.value())):
-                self._load()
+        from ..core.roster import Roster
+        from ..sheet import workflow
+        late = workflow.late_students(self.store, Roster(self.store.conn), exam_id)
+        dialog = AssignDialog(self, self.store.exam_students(exam_id), self.store.page_count(exam_id), late)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        student_id = dialog.student.currentData()
+
+        def run():
+            if student_id in dialog.late_ids:
+                self.store.add_late_students(exam_id, [s for s in late if s.student_id == student_id])
+            importer.assign_manually(self.scans, scan.id, student_id, dialog.page.value())
+
+        if self._try(run):
+            self._load()
 
     def _promote(self) -> None:
         scan = self._selected()

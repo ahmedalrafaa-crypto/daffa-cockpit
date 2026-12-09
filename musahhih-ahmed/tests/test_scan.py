@@ -213,3 +213,23 @@ def test_realign_fixes_stored_unaligned_pages(setup):
     assert scans.get(scan.id).aligned and not scans.get(blank.id).aligned
     stored = importer.read_image(scans.get(scan.id).path)
     assert stored.shape[:2] == (align.OUT_H, align.OUT_W)
+
+
+def test_student_added_after_approval_can_join_exam(setup, conn, section):
+    exam, pages, scans, store = setup
+    roster = Roster(conn)
+    before = len(store.exam_students(exam))
+    roster.add_students(section, ["طالبة متأخرة"])
+    late = workflow.late_students(store, roster, exam)
+    assert [s.full_name for s in late] == ["طالبة متأخرة"]
+    path = workflow.add_late_students(store, roster, exam)
+    assert path.exists() and len(_rasterize(path)) == store.page_count(exam)
+    students = store.exam_students(exam)
+    assert len(students) == before + 1 and students[-1].full_name == "طالبة متأخرة"
+    assert workflow.late_students(store, roster, exam) == []
+    with pytest.raises(AppError):
+        workflow.add_late_students(store, roster, exam)
+    # ورقة مجهولة تُعيَّن الآن للطالبة الجديدة
+    blank = scans.add(exam, "x.jpg", importer.encode_jpeg(np.full((800, 600, 3), 255, np.uint8)), None, None, False)
+    importer.assign_manually(scans, blank.id, students[-1].student_id, 1)
+    assert scans.get(blank.id).status == MATCHED

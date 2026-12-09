@@ -414,6 +414,22 @@ class ExamStore:
                 "UPDATE exams SET status = 'draft', approved_at = NULL, sheets_file = NULL WHERE id = ?", (exam_id,)
             )
 
+    def add_late_students(self, exam_id: int, students: list[ExamStudent]) -> int:
+        """يضيف لامتحان معتمد طلاباً أُضيفوا للشعبة بعد اعتماده. يعيد عدد المضافين فعلاً."""
+        if not self.get_exam(exam_id).approved:
+            raise AppError("الامتحان غير معتمد بعد؛ طلاب الشعبة كلهم يُضافون تلقائياً عند الاعتماد.")
+        present = {s.student_id for s in self.exam_students(exam_id)}
+        new = [s for s in students if s.student_id not in present]
+        with self.conn:
+            start = self.conn.execute(
+                "SELECT COALESCE(MAX(position), -1) + 1 FROM exam_students WHERE exam_id = ?", (exam_id,)
+            ).fetchone()[0]
+            self.conn.executemany(
+                "INSERT INTO exam_students (exam_id, student_id, full_name, position) VALUES (?, ?, ?, ?)",
+                [(exam_id, s.student_id, s.full_name, start + i) for i, s in enumerate(new)],
+            )
+        return len(new)
+
     def exam_students(self, exam_id: int) -> list[ExamStudent]:
         return [
             ExamStudent(r["student_id"], r["full_name"])
