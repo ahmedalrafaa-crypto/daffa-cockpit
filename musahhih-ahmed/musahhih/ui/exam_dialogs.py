@@ -88,6 +88,7 @@ class ExamDialog(QDialog):
         self.date.setCalendarPopup(True)
         self.date.setDisplayFormat("dd/MM/yyyy")
         self.date.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        self.date_row = DateYearRow(self.date)
         self.total = MarksSpin()
         self.total.setRange(1, 1000)
         self.total.setDecimals(0)          # الدرجات أعداد صحيحة فقط
@@ -129,7 +130,7 @@ class ExamDialog(QDialog):
         form.addRow("اسم المدرسة:", self.school)
         form.addRow("الصف:", self.grade)
         form.addRow("الشعبة:", self.section)
-        form.addRow("التاريخ:", self.date)
+        form.addRow("التاريخ:", self.date_row)
         form.addRow("الدرجة الكلية:", self.total)
         form.addRow("مدة الامتحان:", self.duration)
         form.addRow("الأسئلة المطلوبة:", self.answer_count)
@@ -295,6 +296,64 @@ class PartDialog(QDialog):
     def values(self) -> dict:
         return dict(text=self.text.toPlainText(), max_marks=self.marks.value(),
                     answer_lines=self.lines.value(), image=self.image, lines_fixed=self.lines_fixed.isChecked())
+
+
+def year_of(qdate: QDate) -> str:
+    from ..core.results import academic_year
+    return academic_year(qdate.toString("yyyy-MM-dd"))
+
+
+class DateYearRow(QWidget):
+    """حقل التاريخ مع السنة الدراسية التي سيُحسب فيها الامتحان، وتنبيه إن خالفت السنة الحالية."""
+
+    def __init__(self, date_edit: QDateEdit):
+        super().__init__()
+        self.date = date_edit
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(date_edit)
+        self.year = QLabel()
+        self.year.setWordWrap(True)
+        layout.addWidget(self.year, 1)
+        date_edit.dateChanged.connect(lambda *_: self._update())
+        self._update()
+
+    def _update(self) -> None:
+        year, now = year_of(self.date.date()), year_of(QDate.currentDate())
+        if year == now:
+            self.year.setText(f"السنة الدراسية: {year}")
+            self.year.setStyleSheet("color: #2f6f68;")
+        else:
+            self.year.setText(f"السنة الدراسية: {year} — ليست السنة الحالية ({now})!")
+            self.year.setStyleSheet("color: #b3261e; font-weight: bold;")
+
+
+class DateDialog(QDialog):
+    """تصحيح تاريخ امتحان معتمد (يحدد سنته الدراسية في سجل الدرجات)."""
+
+    def __init__(self, parent, iso_date: str):
+        super().__init__(parent)
+        self.setWindowTitle("تاريخ الامتحان")
+        self.date = QDateEdit(QDate.fromString(iso_date, "yyyy-MM-dd"))
+        self.date.setCalendarPopup(True)
+        self.date.setDisplayFormat("dd/MM/yyyy")
+        self.date.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        layout = QVBoxLayout(self)
+        note = QLabel("الامتحان معتمد، فلا يتغير منه إلا التاريخ. التاريخ يحدد السنة الدراسية في سجل الدرجات، "
+                      "أما الأوراق المطبوعة سابقاً فتبقى بتاريخها القديم.")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        layout.addWidget(DateYearRow(self.date))
+        box = QDialogButtonBox()
+        box.addButton("حفظ", QDialogButtonBox.ButtonRole.AcceptRole).setObjectName("primary")
+        box.addButton("إلغاء", QDialogButtonBox.ButtonRole.RejectRole)
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        layout.addWidget(box)
+        self.setMinimumWidth(460)
+
+    def value(self) -> str:
+        return self.date.date().toString("yyyy-MM-dd")
 
 
 class AlignmentDialog(QDialog):

@@ -21,7 +21,7 @@ from . import dialogs
 
 _DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩٫،,", "0123456789...")
 CACHE_SIZE = 10
-MARK_STYLE = "padding: 2px 6px; min-height: 0;"
+MARK_STYLE = "padding: 2px 6px; min-height: 36px; max-height: 36px;"  # الارتفاع في النمط نفسه: النمط يتغلب على setFixedHeight في إصدارات Qt الحديثة
 
 
 def parse_mark(text: str) -> float | None:

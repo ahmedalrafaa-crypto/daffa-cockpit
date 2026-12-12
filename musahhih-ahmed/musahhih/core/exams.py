@@ -171,6 +171,17 @@ class ExamStore:
                 self.conn.execute("INSERT INTO questions (exam_id, position) VALUES (?, ?)", (cur.lastrowid, position))
         return cur.lastrowid
 
+    def set_date(self, exam_id: int, exam_date: str) -> None:
+        """تاريخ الامتحان يحدد سنته الدراسية في السجل؛ يُصحَّح حتى بعد الاعتماد."""
+        from datetime import date
+        try:
+            date.fromisoformat(exam_date)
+        except ValueError:
+            raise AppError("تاريخ الامتحان غير صالح.") from None
+        self.get_exam(exam_id)
+        with self.conn:
+            self.conn.execute("UPDATE exams SET exam_date = ? WHERE id = ?", (exam_date, exam_id))
+
     def update_exam(self, exam_id: int, name: str, subject: str, section_id: int, exam_date: str,
                     total_marks: float, duration_minutes: int, school_name: str,
                     answer_count: int = 0, instructions: str = "", label_style: str = "ar",

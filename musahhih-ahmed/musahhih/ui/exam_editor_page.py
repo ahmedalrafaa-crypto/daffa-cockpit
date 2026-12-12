@@ -17,7 +17,7 @@ from ..core.settings import Settings
 from ..sheet import workflow
 from ..sheet.text import isolate_formulas
 from . import dialogs
-from .exam_dialogs import AlignmentDialog, ExamDialog, IntroDialog, LinesDialog, PartDialog
+from .exam_dialogs import AlignmentDialog, DateDialog, ExamDialog, IntroDialog, LinesDialog, PartDialog
 from .exams_page import ui_date
 
 ROLE_KIND = Qt.ItemDataRole.UserRole          # "question" أو "part"
@@ -183,7 +183,7 @@ class ExamEditorPage(QWidget):
     def _update_buttons(self) -> None:
         draft = not self._approved
         current = self._current()
-        self.edit_info.setEnabled(draft)
+        self.edit_info.setText("تعديل بيانات الامتحان" if draft else "تعديل تاريخ الامتحان")
         self.add_question.setEnabled(draft)
         self.lines_button.setEnabled(draft and self.tree.topLevelItemCount() > 0)
         self.add_part.setEnabled(draft and current is not None)
@@ -216,6 +216,12 @@ class ExamEditorPage(QWidget):
 
     # ---------- التحرير ----------
     def _edit_info(self) -> None:
+        if self._approved:
+            date_dialog = DateDialog(self, self.store.get_exam(self.exam_id).exam_date)
+            if date_dialog.exec() == QDialog.DialogCode.Accepted:
+                if self._try(lambda: self.store.set_date(self.exam_id, date_dialog.value())):
+                    self.refresh()
+            return
         dialog = ExamDialog(self, self.roster, self.store.get_exam(self.exam_id))
         while dialog.exec() == QDialog.DialogCode.Accepted:
             if self._try(lambda: self.store.update_exam(self.exam_id, **dialog.values())):

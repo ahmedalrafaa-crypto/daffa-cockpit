@@ -124,7 +124,8 @@ class ResultsPage(QWidget):
         self.exam_box.clear()
         for e in self.store.list_exams():
             if e.approved and (not year or results.academic_year(e.exam_date) == year):
-                self.exam_box.addItem(f"{e.name} — {e.subject} ({e.grade_name} / {e.section_name})", e.id)
+                self.exam_box.addItem(f"{e.name} — {e.subject} ({e.grade_name} / {e.section_name})"
+                                      f" — {results.academic_year(e.exam_date)}", e.id)
         self.exam_box.setCurrentIndex(max(self.exam_box.findData(current), 0))
         self.exam_box.blockSignals(False)
         self._load()

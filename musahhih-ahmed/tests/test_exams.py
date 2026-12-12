@@ -124,3 +124,16 @@ def test_add_question_with_part_is_atomic(store, section):
     with pytest.raises(AppError):
         store.add_question_with_part(exam_id, "س", 5, 999)      # أسطر غير صالحة
     assert len(store.questions(exam_id)) == 1                   # لا سؤال فارغ متبقٍّ
+
+
+def test_set_date_works_after_approval(qapp, data_dir, store, conn, exam):
+    from musahhih.core.results import academic_year
+    from musahhih.core.roster import Roster
+    from musahhih.sheet import workflow
+    store.set_date(exam, "2025-03-01")
+    workflow.approve(store, Roster(conn), exam)
+    assert academic_year(store.get_exam(exam).exam_date) == "2024-2025"
+    store.set_date(exam, "2026-12-10")
+    assert academic_year(store.get_exam(exam).exam_date) == "2026-2027"
+    with pytest.raises(AppError):
+        store.set_date(exam, "10/12/2026")
