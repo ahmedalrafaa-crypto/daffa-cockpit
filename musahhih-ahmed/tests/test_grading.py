@@ -262,3 +262,27 @@ def test_unconfirmed_exam_shows_clear_reason_and_clears_previous(graded_exam, st
     assert page.student_name.text() == "" and page.question_box.count() == 0
     page.blocked_button.click()
     assert window.scan._exam_id() == exam
+
+
+def test_all_approved_exams_listed_and_long_names_do_not_widen_window(graded_exam, store, conn, section):
+    from musahhih.ui.main_window import MainWindow
+    exam, grading, students = graded_exam
+    long_name = "امتحان الفصلين الأول والثاني (الكهربائية الساكنة والمغناطيسية والتيار المتناوب والإلكترونيات)"
+    other = store.create_exam(long_name, "الفيزياء", section, "2026-12-01", 10, 45, "")
+    q = store.add_question(other)
+    store.add_part(q, "سؤال", 10, 3)
+    workflow.approve(store, Roster(conn), other)
+    window = MainWindow(conn)
+    window.show_page(6)
+    page = window.grading
+    texts = [page.exam_box.itemText(i) for i in range(page.exam_box.count())]
+    assert len(texts) == 2 and any("لم تُستورد أوراقه" in t for t in texts)
+    page.select_exam(other)
+    assert not page.blocked.isHidden() and "لم تُستورد أي ورقة" in page.blocked_text.text()
+    window.editor.load(other)
+    window.show_page(4)
+    page.select_exam(exam)
+    window.show_page(6)
+    for p in window.pages:
+        assert p.minimumSizeHint().width() <= 1040, type(p).__name__   # النافذة كلها (مع الشريط 250) تتسع في شاشة 1366
+    assert page.exam_box.view().minimumWidth() > page.exam_box.sizeHint().width()   # القائمة المنسدلة تعرض الاسم كاملاً

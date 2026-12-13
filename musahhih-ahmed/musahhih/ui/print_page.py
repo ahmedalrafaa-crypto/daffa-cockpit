@@ -20,6 +20,7 @@ from ..core.settings import Settings
 from ..scan import align, importer
 from ..sheet import ticks, workflow
 from . import dialogs
+from .theme import exam_combo
 from .grading_page import ZoomView, to_pixmap
 
 COLOR_NAMES = {"red": "أحمر", "blue": "أزرق", "black": "أسود"}
@@ -221,7 +222,7 @@ class PrintPage(QWidget):
         top.addWidget(title)
         top.addStretch()
         top.addWidget(QLabel("الامتحان:"))
-        self.exam_box = QComboBox()
+        self.exam_box = exam_combo()
         self.exam_box.setMinimumWidth(320)
         self.exam_box.currentIndexChanged.connect(lambda *_: self._load())
         top.addWidget(self.exam_box)

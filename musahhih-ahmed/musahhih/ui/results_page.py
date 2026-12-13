@@ -16,6 +16,7 @@ from ..core.results_export import export_excel, percent, status_text
 from ..core.roster import Roster, format_student_code, name_key
 from ..sheet.register_pdf import write_register_pdf
 from . import dialogs
+from .theme import exam_combo
 
 SORTS = [("أبجدياً", "name"), ("الدرجة: الأعلى أولاً", "high"), ("الدرجة: الأدنى أولاً", "low"),
          ("الرقم التعريفي", "code")]
@@ -54,7 +55,7 @@ class ResultsPage(QWidget):
         self.year_box.currentIndexChanged.connect(lambda *_: self._load_exams())
         top.addWidget(self.year_box)
         top.addWidget(QLabel("الامتحان:"))
-        self.exam_box = QComboBox()
+        self.exam_box = exam_combo()
         self.exam_box.setMinimumWidth(320)
         self.exam_box.currentIndexChanged.connect(lambda *_: self._load())
         top.addWidget(self.exam_box)

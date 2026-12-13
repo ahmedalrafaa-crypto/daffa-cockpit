@@ -116,3 +116,21 @@ def stylesheet() -> str:
     """ورقة الأنماط مع مسار أيقونات الأسهم داخل البرنامج (يعمل من أي مجلد، ومنه ملف EXE)."""
     from .. import paths
     return STYLE.replace("{ICONS}", (paths.assets_dir() / "icons").as_posix())
+
+
+def exam_combo(minimum_chars: int = 34):
+    """قائمة اختيار امتحان لا يتمدد عرضها مع طول الأسماء (كانت تدفع النافذة خارج الشاشة)،
+    والقائمة المنسدلة تعرض الاسم كاملاً."""
+    from PySide6.QtWidgets import QComboBox
+    combo = QComboBox()
+    combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+    combo.setMinimumContentsLength(minimum_chars)
+
+    def widen() -> None:
+        width = max((combo.fontMetrics().horizontalAdvance(combo.itemText(i)) for i in range(combo.count())),
+                    default=0)
+        combo.view().setMinimumWidth(width + 48)
+
+    combo.model().rowsInserted.connect(lambda *_: widen())
+    combo.model().modelReset.connect(lambda *_: widen())
+    return combo

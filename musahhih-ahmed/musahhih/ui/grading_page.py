@@ -18,6 +18,7 @@ from ..core.scans import ScanStore
 from ..core.settings import Settings
 from ..scan import align, crops, importer
 from . import dialogs
+from .theme import exam_combo
 
 _DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩٫،,", "0123456789...")
 CACHE_SIZE = 10
@@ -242,7 +243,7 @@ class GradingPage(QWidget):
         top.addWidget(title)
         top.addStretch()
         top.addWidget(QLabel("الامتحان:"))
-        self.exam_box = QComboBox()
+        self.exam_box = exam_combo()
         self.exam_box.setMinimumWidth(320)
         self.exam_box.currentIndexChanged.connect(lambda *_: self._load_exam())
         top.addWidget(self.exam_box)
@@ -351,9 +352,6 @@ class GradingPage(QWidget):
         self.page_button.toggled.connect(self._toggle_page)
         tools.addWidget(self.page_button)
         tools.addStretch()
-        self.image_note = QLabel()
-        self.image_note.setStyleSheet("color: #b3392f;")
-        tools.addWidget(self.image_note)
         viewer.addLayout(tools)
         # صف مستقل لأدوات الرسم على الإجابة: تُطبع لاحقاً في موضعها على ورقة الطالب
         tools = QHBoxLayout()
@@ -367,11 +365,18 @@ class GradingPage(QWidget):
             button.setToolTip("فعّلها ثم اسحب بالفأرة على صورة الإجابة؛ تُطبع مع الدرجات في الموضع نفسه")
             button.toggled.connect(lambda on, k=kind: self._tool_toggled(k, on))
             tools.addWidget(button)
-        self.undo_tool = QPushButton("تراجع عن آخر علامة")
+        self.undo_tool = QPushButton("تراجع")
+        self.undo_tool.setToolTip("حذف آخر دائرة أو خط رسمته على هذه الإجابة")
         self.undo_tool.clicked.connect(self._undo_annotation)
         tools.addWidget(self.undo_tool)
         tools.addStretch()
         viewer.addLayout(tools)
+        # تنبيه الورقة غير المقوَّمة في سطر مستقل يلتف، حتى لا يوسّع النافذة خارج الشاشة
+        self.image_note = QLabel()
+        self.image_note.setStyleSheet("color: #b3392f;")
+        self.image_note.setWordWrap(True)
+        self.image_note.hide()
+        viewer.addWidget(self.image_note)
         self.view = ZoomView()
         self.view.drawn.connect(self._on_drawn)
         viewer.addWidget(self.view, 1)
@@ -383,9 +388,18 @@ class GradingPage(QWidget):
         current = self.exam_box.currentData()
         self.exam_box.blockSignals(True)
         self.exam_box.clear()
+        # كل الامتحانات المعتمدة تظهر، ومعها حالتها، حتى لا يختفي امتحان دون سبب واضح
         for e in self.store.list_exams():
-            if e.approved and self.scans.summary(e.id).matched:
-                self.exam_box.addItem(f"{e.name} — {e.subject} ({e.grade_name} / {e.section_name})", e.id)
+            if not e.approved:
+                continue
+            summary = self.scans.summary(e.id)
+            if not summary.total:
+                state = "  — لم تُستورد أوراقه"
+            elif not self.scans.is_confirmed(e.id):
+                state = "  — بانتظار تأكيد الاستيراد"
+            else:
+                state = ""
+            self.exam_box.addItem(f"{e.name} — {e.subject} ({e.grade_name} / {e.section_name}){state}", e.id)
         index = self.exam_box.findData(current)
         self.exam_box.setCurrentIndex(max(index, 0))
         self.exam_box.blockSignals(False)
@@ -408,7 +422,7 @@ class GradingPage(QWidget):
         self._clear_marks()
         self.view.show_pixmaps([])
         if self.exam_id is None:
-            self.info.setText("لا توجد امتحانات مستوردة أوراقها. استورد الأوراق الممسوحة أولاً من «استيراد الأوراق».")
+            self.info.setText("لا توجد امتحانات معتمدة. اعتمد امتحاناً ثم استورد أوراقه الممسوحة.")
             self._set_enabled(False)
             return
         self.blocked.hide()
@@ -449,7 +463,9 @@ class GradingPage(QWidget):
         summary = self.scans.summary(self.exam_id)
         self.info.setText(f"{exam.grade_name} / شعبة {exam.section_name}   ·   الأوراق المستوردة: {summary.total}")
         lines = [reason]
-        if summary.unknown or summary.duplicate:
+        if not summary.total:
+            lines = ["لم تُستورد أي ورقة ممسوحة لهذا الامتحان بعد. استورد أوراقه ثم أكّد اكتمال الاستيراد."]
+        elif summary.unknown or summary.duplicate:
             lines.append(f"يوجد {summary.unknown} ورقة غير معروفة و{summary.duplicate} مكررة: "
                          "عيّن كل ورقة غير معروفة لطالبها أو احذفها، ثم اضغط «تأكيد اكتمال الاستيراد».")
         self.blocked_text.setText("\n".join(lines))
@@ -458,12 +474,18 @@ class GradingPage(QWidget):
         self.question_box.blockSignals(True)
         self.question_box.clear()
         self.question_box.blockSignals(False)
-        for label in (self.student_name, self.student_info, self.status, self.image_note):
+        for label in (self.student_name, self.student_info, self.status):
             label.setText("")
+        self._note("")
         for bar in (self.question_bar, self.total_bar):
             bar.setValue(0)
             bar.setFormat("")
         self._set_enabled(False)
+
+    def _note(self, text: str) -> None:
+        """تنبيه فوق الصورة؛ يختفي سطره حين يكون فارغاً."""
+        self.image_note.setText(text)
+        self.image_note.setVisible(bool(text))
 
     def _position_key(self) -> str:
         return f"grading_position_{self.exam_id}"
@@ -531,11 +553,11 @@ class GradingPage(QWidget):
         self.view.show_pixmaps(pixmaps, meta)
         self._draw_annotations()
         if not pixmaps:
-            self.image_note.setText("لا توجد صفحة ممسوحة لهذا السؤال عند الطالب")
+            self._note("لا توجد صفحة ممسوحة لهذا السؤال عند الطالب")
         elif not exact and not self.full_page:
-            self.image_note.setText("الورقة لم تُقوَّم بدقة؛ تُعرض كاملة")
+            self._note("الورقة لم تُقوَّم بدقة؛ تُعرض كاملة")
         else:
-            self.image_note.setText("")
+            self._note("")
 
         self._clear_marks()
         saved = self.grading.student_marks(self.exam_id, student.student_id)
@@ -700,7 +722,7 @@ class GradingPage(QWidget):
             other.blockSignals(False)
             self.view.set_tool(kind)
             if not self.view.can_draw():
-                self.image_note.setText("هذه الورقة لم تُقوَّم عند المسح، فلا يمكن الرسم عليها بدقة")
+                self._note("هذه الورقة لم تُقوَّم عند المسح، فلا يمكن الرسم عليها بدقة")
         elif not other.isChecked():
             self.view.set_tool(None)
 

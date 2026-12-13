@@ -15,6 +15,7 @@ from ..core.exams import ExamStore
 from ..core.scans import DUPLICATE, MATCHED, UNKNOWN, ScanStore
 from ..scan import importer
 from . import dialogs
+from .theme import exam_combo
 
 STATUS_TEXT = {MATCHED: "مطابقة", DUPLICATE: "مكررة", UNKNOWN: "غير معروفة"}
 
@@ -69,7 +70,7 @@ class ScanPage(QWidget):
 
         top = QHBoxLayout()
         top.addWidget(QLabel("الامتحان:"))
-        self.exam = QComboBox()
+        self.exam = exam_combo()
         self.exam.setMinimumWidth(320)
         self.exam.currentIndexChanged.connect(lambda *_: self._load())
         top.addWidget(self.exam)

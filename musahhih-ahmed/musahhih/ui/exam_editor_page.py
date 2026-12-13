@@ -55,6 +55,7 @@ class ExamEditorPage(QWidget):
         top = QHBoxLayout()
         self.title = QLabel()
         self.title.setObjectName("pageTitle")
+        self.title.setWordWrap(True)           # اسم الامتحان الطويل يلتف بدل أن يدفع النافذة خارج الشاشة
         top.addWidget(self.title, 1)
         self.edit_info = _button("تعديل بيانات الامتحان", self._edit_info)
         top.addWidget(self.edit_info)
@@ -104,7 +105,14 @@ class ExamEditorPage(QWidget):
         self.late_button.setToolTip("طلاب أُضيفوا للشعبة بعد الاعتماد: يُضافون للامتحان وتُنشأ أوراقهم فقط")
         self.import_scans = _button("استيراد الأوراق الممسوحة", self.import_requested.emit)
         self.unapprove = _button("إلغاء الاعتماد", self._unapprove, "danger")
-        for b in (self.preview, self.approve, self.open_sheets, self.late_button, self.alignment, self.import_scans):
+        # صفان حتى لا تتجاوز الأزرار عرض الشاشة
+        for b in (self.preview, self.approve, self.open_sheets, self.late_button):
+            row.addWidget(b)
+        row.addStretch()
+        root.addLayout(row)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        for b in (self.alignment, self.import_scans):
             row.addWidget(b)
         row.addStretch()
         row.addWidget(self.unapprove)
