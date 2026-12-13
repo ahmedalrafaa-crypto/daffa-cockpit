@@ -84,10 +84,15 @@ class Exam:
     label_style: str = "ar"      # ترقيم الفروع: ar = أ ب ج ، en = A B C
     target_pages: int = 0        # 0 = حسب المحتوى؛ N = اضبط أسطر الإجابة ليتسع الامتحان في N صفحات
     questions_per_page: int = 0  # 0 = حسب المحتوى؛ N = كل صفحة فيها N أسئلة تملؤها (الأول ربعها)
+    makeup_of: int | None = None  # امتحان ملحق: رقم الامتحان الأصلي الذي تُضاف إليه درجاته
 
     @property
     def approved(self) -> bool:
         return self.status == "approved"
+
+    @property
+    def is_makeup(self) -> bool:
+        return self.makeup_of is not None
 
 
 @dataclass(frozen=True)
@@ -119,7 +124,7 @@ def _exam(r: sqlite3.Row) -> Exam:
         r["id"], r["name"], r["subject"], r["section_id"], r["section_name"], r["grade_name"], r["exam_date"],
         r["total_marks"], r["duration_minutes"], r["school_name"], r["status"], r["sheets_file"],
         r["answer_count"], r["instructions"], r["label_style"], r["target_pages"],
-        r["page_per_question"],
+        r["page_per_question"], r["makeup_of"],
     )
 
 
@@ -170,6 +175,43 @@ class ExamStore:
             for position in range(question_count):
                 self.conn.execute("INSERT INTO questions (exam_id, position) VALUES (?, ?)", (cur.lastrowid, position))
         return cur.lastrowid
+
+    # ---------- الامتحان الملحق ----------
+    def root_of(self, exam_id: int) -> int:
+        """الامتحان الأصلي (الملحق يتبع أصله، والأصلي أصل نفسه)."""
+        exam = self.get_exam(exam_id)
+        return exam.makeup_of if exam.makeup_of is not None else exam.id
+
+    def makeups(self, exam_id: int) -> list[Exam]:
+        """ملاحق الامتحان الأصلي بترتيب إنشائها."""
+        return [_exam(r) for r in self.conn.execute(
+            _EXAM_SELECT + " WHERE e.makeup_of = ? ORDER BY e.id", (self.root_of(exam_id),))]
+
+    def create_makeup(self, exam_id: int, exam_date: str) -> int:
+        """ينشئ امتحاناً ملحقاً (مسودة) بنسخة من أسئلة الأصلي وإعداداته، تُعدَّل قبل الاعتماد إن لزم."""
+        root = self.get_exam(self.root_of(exam_id))
+        if not root.approved:
+            raise AppError("اعتمد الامتحان الأصلي أولاً.")
+        number = len(self.makeups(root.id)) + 1
+        name = f"{root.name} — ملحق" + (f" {number}" if number > 1 else "")
+        with self.conn:
+            cur = self.conn.execute(
+                "INSERT INTO exams (name, subject, section_id, exam_date, total_marks, duration_minutes, school_name,"
+                " answer_count, instructions, label_style, target_pages, page_per_question, makeup_of)"
+                " SELECT ?, subject, section_id, ?, total_marks, duration_minutes, school_name, answer_count,"
+                " instructions, label_style, target_pages, page_per_question, id FROM exams WHERE id = ?",
+                (name, exam_date, root.id),
+            )
+            new_id = cur.lastrowid
+            for q in self.conn.execute("SELECT * FROM questions WHERE exam_id = ? ORDER BY position, id",
+                                       (root.id,)).fetchall():
+                qid = self.conn.execute("INSERT INTO questions (exam_id, position, intro) VALUES (?, ?, ?)",
+                                        (new_id, q["position"], q["intro"])).lastrowid
+                self.conn.execute(
+                    "INSERT INTO parts (question_id, position, text, image, max_marks, answer_lines, lines_fixed)"
+                    " SELECT ?, position, text, image, max_marks, answer_lines, lines_fixed FROM parts"
+                    " WHERE question_id = ? ORDER BY position, id", (qid, q["id"]))
+        return new_id
 
     def set_date(self, exam_id: int, exam_date: str) -> None:
         """تاريخ الامتحان يحدد سنته الدراسية في السجل؛ يُصحَّح حتى بعد الاعتماد."""
@@ -414,6 +456,8 @@ class ExamStore:
         """يعيد الامتحان مسودة. الأوراق المطبوعة سابقاً تصبح غير صالحة."""
         if self.conn.execute("SELECT COUNT(*) FROM scan_pages WHERE exam_id = ?", (exam_id,)).fetchone()[0]:
             raise AppError("لا يمكن إلغاء اعتماد امتحان استُوردت له أوراق ممسوحة.")
+        if self.conn.execute("SELECT COUNT(*) FROM exams WHERE makeup_of = ?", (exam_id,)).fetchone()[0]:
+            raise AppError("لا يمكن إلغاء اعتماد امتحان له امتحان ملحق. احذف الملحق أولاً.")
         if self.conn.execute("SELECT COUNT(*) FROM marks WHERE exam_id = ?", (exam_id,)).fetchone()[0]:
             # الدرجات مربوطة بفروع الامتحان؛ تعديل الأسئلة بعد إلغاء الاعتماد يقطعها عن فروعها
             raise AppError("لا يمكن إلغاء اعتماد امتحان له درجات محفوظة، حمايةً للدرجات. "

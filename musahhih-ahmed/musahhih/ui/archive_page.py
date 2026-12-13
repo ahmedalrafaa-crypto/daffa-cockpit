@@ -179,7 +179,7 @@ class ArchivePage(QWidget):
         return done
 
     def _incomplete_warning(self, exam_id: int) -> str:
-        s = results.build(self.conn, exam_id).stats()
+        s = results.combined(self.conn, exam_id).stats()
         return f"\n(تنبيه: {s['incomplete']} طالباً لم يكتمل تصحيحهم بعد، فتظهر أوراقهم بما صُحح منها فقط.)" \
             if s["incomplete"] else ""
 

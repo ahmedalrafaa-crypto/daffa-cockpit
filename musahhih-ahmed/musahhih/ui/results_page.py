@@ -133,7 +133,7 @@ class ResultsPage(QWidget):
 
     def _load(self) -> None:
         exam_id = self.exam_box.currentData()
-        self.register = results.build(self.conn, exam_id) if exam_id is not None else None
+        self.register = results.combined(self.conn, exam_id) if exam_id is not None else None
         self._fill()
 
     def _names(self) -> tuple[str, str]:
@@ -235,7 +235,24 @@ class ResultsPage(QWidget):
             f"المتوسط: {avg}   ·   الأعلى: {format_marks(s['highest']) if s['highest'] is not None else '—'}   ·   "
             f"الأدنى: {format_marks(s['lowest']) if s['lowest'] is not None else '—'}   ·   "
             f"الناجحون: {s['passed']}   ·   <b>نسبة النجاح: {percent(s['pass_rate'])}</b>{note}"
+            + self._completion_note()
         )
+
+    def _completion_note(self) -> str:
+        """هل اكتملت درجات الامتحان (مع ملحقه) لكل الطلاب؟ وإلا: من بقي وماذا يفعل المدرّس."""
+        results_ = self.register.results
+        from_makeup = sum(bool(r.source) for r in results_)
+        lines = []
+        if from_makeup:
+            lines.append(f"منها {from_makeup} درجة من الامتحان الملحق.")
+        absent = [r.full_name for r in results_ if r.absent]
+        incomplete = sum(not r.absent and not r.complete for r in results_)
+        if not absent and not incomplete:
+            lines.append("<b style='color:#2f6f68'>✓ اكتملت درجات جميع الطلاب في هذا الامتحان.</b>")
+        elif absent and not self.register.exam.is_makeup:
+            lines.append(f"<span style='color:#b3261e'>بلا درجة (غائبون): {'، '.join(absent)}</span> — "
+                         "لإدخال درجاتهم: افتح الامتحان من «الامتحانات» واضغط «امتحان ملحق للغائبين».")
+        return "<br>" + "<br>".join(lines) if lines else ""
 
     # ---------- التصدير والطباعة ----------
     def _warn_incomplete(self) -> bool:

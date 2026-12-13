@@ -63,6 +63,7 @@ class ExamEditorPage(QWidget):
         root.addLayout(top)
         self.info = QLabel()
         self.info.setObjectName("pageHint")
+        self.info.setWordWrap(True)
         root.addWidget(self.info)
 
         self.tree = QTreeWidget()
@@ -102,6 +103,8 @@ class ExamEditorPage(QWidget):
         self.open_sheets = _button("فتح أوراق الطلاب للطباعة", self._open_sheets, "primary")
         self.alignment = _button("اختبار محاذاة الطباعة", self._alignment)
         self.late_button = _button("أوراق الطلاب الجدد", self._late_students)
+        self.makeup_button = _button("امتحان ملحق للغائبين", self._create_makeup)
+        self.makeup_button.setToolTip("امتحان للطلاب الغائبين عن هذا الامتحان، تُضاف درجاته إلى سجله نفسه")
         self.late_button.setToolTip("طلاب أُضيفوا للشعبة بعد الاعتماد: يُضافون للامتحان وتُنشأ أوراقهم فقط")
         self.import_scans = _button("استيراد الأوراق الممسوحة", self.import_requested.emit)
         self.unapprove = _button("إلغاء الاعتماد", self._unapprove, "danger")
@@ -112,7 +115,7 @@ class ExamEditorPage(QWidget):
         root.addLayout(row)
         row = QHBoxLayout()
         row.setSpacing(8)
-        for b in (self.alignment, self.import_scans):
+        for b in (self.alignment, self.import_scans, self.makeup_button):
             row.addWidget(b)
         row.addStretch()
         row.addWidget(self.unapprove)
@@ -134,7 +137,10 @@ class ExamEditorPage(QWidget):
         self.info.setText(
             f"{exam.grade_name} / شعبة {exam.section_name}   ·   التاريخ: {ui_date(exam.exam_date)}{duration}"
             f"   ·   الحالة: {status}"
+            + (f"\nامتحان ملحق لـ «{self.store.get_exam(exam.makeup_of).name}»: أوراقه للغائبين عن الأصلي فقط، "
+               "ودرجاته تُضاف إلى سجل الأصلي. عدّل الأسئلة إن كانت مختلفة ثم اعتمد." if exam.is_makeup else "")
         )
+        self._is_makeup = exam.is_makeup
         select = select or self._current()
         self.tree.blockSignals(True)
         self.tree.clear()
@@ -202,6 +208,7 @@ class ExamEditorPage(QWidget):
         self.open_sheets.setVisible(not draft)
         self.alignment.setVisible(not draft)
         self.late_button.setVisible(not draft)
+        self.makeup_button.setVisible(not draft and not getattr(self, "_is_makeup", False))
         self.import_scans.setVisible(not draft)
         self.unapprove.setVisible(not draft)
 
@@ -340,7 +347,8 @@ class ExamEditorPage(QWidget):
         if not self._try(lambda: self.store.check_ready(self.exam_id)):
             return
         exam = self.store.get_exam(self.exam_id)
-        count = len(self.roster.list_students(exam.section_id))
+        count = len(workflow.makeup_candidates(self.store, self.exam_id)) if exam.is_makeup \
+            else len(self.roster.list_students(exam.section_id))
         pages: list[int] = []
         if not self._try(lambda: pages.append(workflow.sheet_pages(self.store, self.exam_id))):
             return
@@ -384,6 +392,29 @@ class ExamEditorPage(QWidget):
         result: list[Path] = []
         if self._try(lambda: result.append(workflow.sheets_path(self.store, self.exam_id))):
             self._open_file(result[0])
+
+    def _create_makeup(self) -> None:
+        absent = workflow.makeup_candidates(self.store, self.exam_id)
+        if not absent:
+            dialogs.info(self, "لا يوجد غائبون بلا ملحق: كل طلاب هذا الامتحان لهم أوراق ممسوحة، "
+                               "أو الغائبون ضمن ملحق معتمد سابقاً.\n"
+                               "(يُعد الطالب غائباً إذا لم تُستورد له أي ورقة.)")
+            return
+        names = "، ".join(s.full_name for s in absent)
+        if not dialogs.confirm(
+            self,
+            f"الغائبون عن هذا الامتحان ({len(absent)}):\n{names}\n\n"
+            "سيُنشأ امتحان ملحق (مسودة) بنسخة من الأسئلة نفسها. إن كانت أسئلة الملحق مختلفة فعدّلها، "
+            "ثم اعتمده فتُنشأ أوراق هؤلاء الطلاب فقط. بعد استيراد أوراقهم وتصحيحها تظهر درجاتهم "
+            "في سجل هذا الامتحان نفسه.",
+            yes="إنشاء الملحق", no="تراجع",
+        ):
+            return
+        from PySide6.QtCore import QDate
+        created: list[int] = []
+        if self._try(lambda: created.append(
+                self.store.create_makeup(self.exam_id, QDate.currentDate().toString("yyyy-MM-dd")))):
+            self.load(created[0])
 
     def _late_students(self) -> None:
         late: list = []

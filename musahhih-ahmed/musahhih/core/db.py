@@ -181,6 +181,10 @@ MIGRATIONS: list[str] = [
         pages      INTEGER NOT NULL
     );
     """,
+    # 12 — الامتحان الملحق: امتحان للغائبين عن امتحان أصلي، تُضاف درجاته إلى سجل الأصلي
+    """
+    ALTER TABLE exams ADD COLUMN makeup_of INTEGER REFERENCES exams(id) ON DELETE RESTRICT;
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

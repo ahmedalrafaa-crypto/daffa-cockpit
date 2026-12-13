@@ -23,7 +23,7 @@ from ..core import printing
 from ..core.errors import AppError
 from ..core.exams import ExamStore
 from ..core.printing import ORDER_STUDENT, PrintSettings
-from ..core.results import academic_year, build
+from ..core.results import academic_year, combined
 from ..core.results_export import export_excel
 from ..core.scans import ScanStore
 from ..core.settings import Settings
@@ -100,7 +100,7 @@ def create(conn: sqlite3.Connection, exam_id: int,
     pages = printing.build_pages(conn, exam_id, ORDER_STUDENT)
     if not pages:
         raise AppError("لا توجد أوراق ممسوحة لهذا الامتحان لأرشفتها.")
-    register = build(conn, exam_id)
+    register = combined(conn, exam_id)   # سجل الأصلي يشمل درجات الملحق
     ps = PrintSettings.load(Settings(conn))
     scan_paths = {p.id: p.path for p in ScanStore(conn).pages(exam_id)}
     folder = exam_folder(conn, exam_id)

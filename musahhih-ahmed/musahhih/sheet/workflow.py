@@ -76,7 +76,12 @@ def approve(store: ExamStore, roster: Roster, exam_id: int,
     exam = store.get_exam(exam_id)
     if exam.approved:
         raise AppError("الامتحان معتمد مسبقاً.")
-    students = [ExamStudent(s.id, s.full_name) for s in roster.list_students(exam.section_id)]
+    if exam.is_makeup:
+        students = makeup_candidates(store, exam_id)
+        if not students:
+            raise AppError("لا يوجد طلاب غائبون عن الامتحان الأصلي ينتظرون الملحق؛ كل الطلاب لهم أوراق.")
+    else:
+        students = [ExamStudent(s.id, s.full_name) for s in roster.list_students(exam.section_id)]
     if not students:
         raise AppError("لا يوجد طلاب في شعبة هذا الامتحان. أضف الطلاب أولاً.")
     final = paths.exam_dir(exam_id) / "sheets.pdf"
@@ -87,9 +92,23 @@ def approve(store: ExamStore, roster: Roster, exam_id: int,
     return final
 
 
+def makeup_candidates(store: ExamStore, exam_id: int) -> list[ExamStudent]:
+    """طلاب الامتحان الأصلي الغائبون عنه (بلا أي ورقة) وليسوا ضمن ملحق معتمد آخر."""
+    from ..core.scans import ScanStore
+    root = store.root_of(exam_id)
+    scans = ScanStore(store.conn)
+    present = {r.student_id for r in scans.student_report(root) if r.present}
+    taken = {s.student_id for m in store.makeups(root) if m.approved and m.id != exam_id
+             for s in store.exam_students(m.id)}
+    return [s for s in store.exam_students(root) if s.student_id not in present | taken]
+
+
 def late_students(store: ExamStore, roster: Roster, exam_id: int) -> list[ExamStudent]:
-    """طلاب الشعبة الذين أُضيفوا بعد اعتماد الامتحان فليسوا ضمنه."""
+    """طلاب أُضيفوا بعد اعتماد الامتحان فليسوا ضمنه (للملحق: غائبون جدد عن الأصلي)."""
     exam = store.get_exam(exam_id)
+    if exam.is_makeup:
+        present = {s.student_id for s in store.exam_students(exam_id)}
+        return [s for s in makeup_candidates(store, exam_id) if s.student_id not in present]
     present = {s.student_id for s in store.exam_students(exam_id)}
     return [ExamStudent(s.id, s.full_name) for s in roster.list_students(exam.section_id) if s.id not in present]
 

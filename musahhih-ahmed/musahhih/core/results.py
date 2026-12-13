@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 
 from .exams import Exam, ExamStore, Question
@@ -19,6 +19,7 @@ class StudentResult:
     counted: list[bool]                      # هل يدخل السؤال في الدرجة النهائية (أجب عن N من M)
     final: float | None                      # None إن كان غائباً أو التصحيح ناقصاً
     partial: float                           # مجموع ما صُحح حتى الآن
+    source: str = ""                         # اسم الامتحان الملحق إن جاءت الدرجة منه
 
     @property
     def complete(self) -> bool:
@@ -90,6 +91,45 @@ def build(conn: sqlite3.Connection, exam_id: int) -> Register:
             final = round(sum(t for t, c in zip(totals, counted) if c), 2)
         results.append(StudentResult(s.student_id, s.full_name, absent, parts, totals, counted, final, partial))
     return Register(exam, questions, results)
+
+
+def combined(conn: sqlite3.Connection, exam_id: int) -> Register:
+    """سجل الامتحان الأصلي مع درجات ملاحقه: الغائب عن الأصلي تؤخذ درجته من الملحق الذي حضره.
+
+    إن اختلفت الدرجة الكلية للملحق عن الأصلي تُحوَّل درجته بالنسبة إلى درجة الأصلي.
+    سجل الملحق نفسه (exam_id ملحق) يبقى سجله الخاص كما هو.
+    """
+    register = build(conn, exam_id)
+    store = ExamStore(conn)
+    if register.exam.is_makeup:
+        return register
+    root = register.exam
+    for makeup in store.makeups(exam_id):
+        if not makeup.approved:
+            continue
+        extra = {r.student_id: r for r in build(conn, makeup.id).results if not r.absent}
+        ratio = root.total_marks / makeup.total_marks if makeup.total_marks else 1.0
+        makeup_questions = store.questions(makeup.id)
+        same_shape = len(makeup_questions) == len(register.questions)
+        # نفس الأسئلة والفروع عدداً: تُعرض درجات الفروع أيضاً في أعمدة الأصلي المقابلة
+        part_map = {mp.id: rp.id for mq, rq in zip(makeup_questions, register.questions)
+                    if len(mq.parts) == len(rq.parts) for mp, rp in zip(mq.parts, rq.parts)} if same_shape else {}
+        updated = []
+        for r in register.results:
+            m = extra.get(r.student_id)
+            if not r.absent or r.source or m is None:
+                updated.append(r)
+                continue
+            def scale(v, ratio=ratio):
+                return None if v is None else round(v * ratio, 2)
+            updated.append(replace(
+                r, absent=False, parts={part_map[k]: scale(v) for k, v in m.parts.items() if k in part_map},
+                questions=[scale(v) for v in m.questions] if same_shape else [None] * len(register.questions),
+                counted=m.counted if same_shape else [True] * len(register.questions),
+                final=scale(m.final), partial=scale(m.partial), source=makeup.name,
+            ))
+        register = Register(root, register.questions, updated)
+    return register
 
 
 def academic_year(iso_date: str) -> str:

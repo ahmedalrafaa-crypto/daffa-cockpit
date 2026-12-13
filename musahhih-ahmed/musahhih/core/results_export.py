@@ -17,6 +17,8 @@ from .roster import format_student_code
 def status_text(r) -> str:
     if r.absent:
         return "غائب"
+    if getattr(r, "source", ""):
+        return "مكتمل (ملحق)" if r.complete else "ملحق — التصحيح ناقص"
     return "مكتمل" if r.complete else "التصحيح ناقص"
 
 
