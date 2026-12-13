@@ -245,3 +245,20 @@ def test_many_parts_do_not_overlap_on_short_screens(qapp, data_dir, store, conn,
     approve_top = page.approve_button.mapTo(window, page.approve_button.rect().topLeft()).y()
     assert page.approve_button.isVisible() and approve_top >= scroll_bottom
     assert approve_top + page.approve_button.height() <= window.height()
+
+
+def test_unconfirmed_exam_shows_clear_reason_and_clears_previous(graded_exam, store, conn, monkeypatch):
+    """التبديل لامتحان لم يؤكَّد استيراده: تنبيه واضح، ولا تبقى بيانات الامتحان السابق."""
+    from musahhih.ui.main_window import MainWindow
+    exam, grading, students = graded_exam
+    window = MainWindow(conn)
+    window.show_page(6)
+    page = window.grading
+    page.select_exam(exam)
+    assert page.student_name.text() and page.blocked.isHidden()
+    ScanStore(conn).add(exam, "x.jpg", importer.encode_jpeg(np.full((800, 600, 3), 255, np.uint8)), None, None, False)
+    page.select_exam(exam)                      # إضافة ورقة غير معروفة تلغي تأكيد الاستيراد
+    assert not page.blocked.isHidden() and "غير معروفة" in page.blocked_text.text()
+    assert page.student_name.text() == "" and page.question_box.count() == 0
+    page.blocked_button.click()
+    assert window.scan._exam_id() == exam

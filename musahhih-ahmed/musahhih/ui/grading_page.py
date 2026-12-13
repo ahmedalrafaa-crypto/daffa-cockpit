@@ -220,6 +220,8 @@ class PendingDialog(QDialog):
 
 
 class GradingPage(QWidget):
+    import_requested = Signal(int)   # فتح صفحة الاستيراد على هذا الامتحان
+
     def __init__(self, store: ExamStore, scans: ScanStore, grading: GradingStore, settings: Settings):
         super().__init__()
         self.setObjectName("page")
@@ -249,6 +251,20 @@ class GradingPage(QWidget):
         self.info.setObjectName("pageHint")
         self.info.setWordWrap(True)
         root.addWidget(self.info)
+        # تنبيه واضح حين لا يمكن تصحيح الامتحان المختار بعد (بدل ترك بيانات الامتحان السابق ظاهرة)
+        self.blocked = QFrame()
+        self.blocked.setObjectName("card")
+        blocked_row = QHBoxLayout(self.blocked)
+        self.blocked_text = QLabel()
+        self.blocked_text.setWordWrap(True)
+        self.blocked_text.setStyleSheet("color: #b3261e; font-weight: bold; font-size: 15px;")
+        blocked_row.addWidget(self.blocked_text, 1)
+        self.blocked_button = QPushButton("فتح «استيراد الأوراق» لهذا الامتحان")
+        self.blocked_button.setObjectName("primary")
+        self.blocked_button.clicked.connect(lambda: self.import_requested.emit(self.exam_id))
+        blocked_row.addWidget(self.blocked_button)
+        self.blocked.hide()
+        root.addWidget(self.blocked)
 
         body = QHBoxLayout()
         body.setSpacing(14)
@@ -395,11 +411,11 @@ class GradingPage(QWidget):
             self.info.setText("لا توجد امتحانات مستوردة أوراقها. استورد الأوراق الممسوحة أولاً من «استيراد الأوراق».")
             self._set_enabled(False)
             return
+        self.blocked.hide()
         try:
             self.grading.check_ready(self.exam_id)
         except AppError as exc:
-            self.info.setText(str(exc))
-            self._set_enabled(False)
+            self._show_blocked(str(exc))
             return
         exam = self.store.get_exam(self.exam_id)
         self.questions = self.store.questions(self.exam_id)
@@ -426,6 +442,28 @@ class GradingPage(QWidget):
         self.question_box.setCurrentIndex(qi)
         self.question_box.blockSignals(False)
         self._show()
+
+    def _show_blocked(self, reason: str) -> None:
+        """يمسح كل ما يخص الامتحان السابق ويشرح لماذا لا يبدأ تصحيح هذا الامتحان."""
+        exam = self.store.get_exam(self.exam_id)
+        summary = self.scans.summary(self.exam_id)
+        self.info.setText(f"{exam.grade_name} / شعبة {exam.section_name}   ·   الأوراق المستوردة: {summary.total}")
+        lines = [reason]
+        if summary.unknown or summary.duplicate:
+            lines.append(f"يوجد {summary.unknown} ورقة غير معروفة و{summary.duplicate} مكررة: "
+                         "عيّن كل ورقة غير معروفة لطالبها أو احذفها، ثم اضغط «تأكيد اكتمال الاستيراد».")
+        self.blocked_text.setText("\n".join(lines))
+        self.blocked.show()
+        self.students, self.questions = [], []
+        self.question_box.blockSignals(True)
+        self.question_box.clear()
+        self.question_box.blockSignals(False)
+        for label in (self.student_name, self.student_info, self.status, self.image_note):
+            label.setText("")
+        for bar in (self.question_bar, self.total_bar):
+            bar.setValue(0)
+            bar.setFormat("")
+        self._set_enabled(False)
 
     def _position_key(self) -> str:
         return f"grading_position_{self.exam_id}"

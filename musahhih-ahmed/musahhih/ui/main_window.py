@@ -105,6 +105,7 @@ class MainWindow(QMainWindow):
         self.classes.open_section.connect(self._open_section)
         self.exams.open_exam.connect(self._open_exam)
         self.editor.back.connect(lambda: self.show_page(3))
+        self.grading.import_requested.connect(lambda exam_id: (self.scan.select_exam(exam_id), self.show_page(5)))
         self.editor.import_requested.connect(lambda: (self.scan.select_exam(self.editor.exam_id), self.show_page(5)))
         self.show_page(0)
 
