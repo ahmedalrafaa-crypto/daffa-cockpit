@@ -170,6 +170,17 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX idx_annotations ON annotations(exam_id, student_id, page);
     """,
+    # 11 — أرشيف الامتحانات: مجلد الأوراق المصححة لكل امتحان وبصمة درجاته وقت الأرشفة
+    """
+    CREATE TABLE archives (
+        exam_id    INTEGER PRIMARY KEY REFERENCES exams(id) ON DELETE CASCADE,
+        folder     TEXT    NOT NULL,
+        created_at TEXT    NOT NULL DEFAULT (datetime('now', 'localtime')),
+        marks_hash TEXT    NOT NULL,
+        students   INTEGER NOT NULL,
+        pages      INTEGER NOT NULL
+    );
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)
