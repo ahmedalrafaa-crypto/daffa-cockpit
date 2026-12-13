@@ -322,3 +322,26 @@ def test_final_mark_printed_in_words_under_its_box(graded_exam, store, conn):
     words = ink[round(y * K):round((y + h) * K), round(x * K):round((x + w) * K)]
     ys, xs = np.nonzero(words)
     assert len(xs) and (xs.max() - xs.min()) / K > 12                       # كلمات لا رقم: عرض أكبر من 12 ملم
+
+
+def test_student_order_is_alphabetical_with_pages_in_sequence(qapp, data_dir, store, conn, exam, tmp_path):
+    import random
+
+    import cv2
+
+    from musahhih.core.roster import Roster, name_key
+    from musahhih.scan import importer
+    from musahhih.sheet import workflow as wf
+    from tests.test_grading import _pages
+    pdf = wf.approve(store, Roster(conn), exam)
+    images = list(enumerate(_pages(pdf)))
+    random.Random(3).shuffle(images)                       # رزمة مبعثرة كما تخرج أحياناً من الماسح
+    files = []
+    for i, image in images:
+        path = tmp_path / f"s{i}.png"
+        cv2.imwrite(str(path), image)
+        files.append(path)
+    importer.import_files(ScanStore(conn), exam, files)
+    pages = printing.build_pages(conn, exam, ORDER_STUDENT)
+    keys = [(name_key(p.full_name), p.page) for p in pages]
+    assert keys == sorted(keys)

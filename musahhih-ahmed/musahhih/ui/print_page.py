@@ -15,6 +15,8 @@ from ..core import printing
 from ..core.errors import AppError
 from ..core.exams import ExamStore
 from ..core.printing import ORDER_SCAN, ORDER_STUDENT, PrintSettings
+
+ORDER_KEY = "print_order"
 from ..core.scans import ScanStore
 from ..core.settings import Settings
 from ..scan import align, importer
@@ -243,8 +245,12 @@ class PrintPage(QWidget):
         head.setObjectName("panelTitle")
         form.addRow(head)
         self.order_box = QComboBox()
-        self.order_box.addItem("بترتيب المسح (الرزمة كما خرجت من الماسح)", ORDER_SCAN)
+        # الافتراضي ترتيب الطلاب: أبجدياً، وصفحات كل طالب 1 ثم 2 ثم 3…؛ والاختيار يُحفظ
         self.order_box.addItem("بترتيب الطلاب (أبجدياً، صفحةً صفحة)", ORDER_STUDENT)
+        self.order_box.addItem("بترتيب المسح (الرزمة كما خرجت من الماسح)", ORDER_SCAN)
+        self.order_box.setCurrentIndex(max(self.order_box.findData(settings.get(ORDER_KEY, ORDER_STUDENT)), 0))
+        self.order_box.currentIndexChanged.connect(
+            lambda *_: self.settings.set(ORDER_KEY, self.order_box.currentData()))
         form.addRow("ترتيب الصفحات:", self.order_box)
         self.duplex = QCheckBox("الأوراق مطبوعة على الوجهين")
         form.addRow("", self.duplex)

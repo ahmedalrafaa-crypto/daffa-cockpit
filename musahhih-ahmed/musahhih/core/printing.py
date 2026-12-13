@@ -6,6 +6,7 @@ import sqlite3
 from dataclasses import dataclass
 
 from .errors import AppError
+from .roster import name_key
 from .exams import ExamStore, LayoutBox, format_marks
 from .grading import GradingStore
 from .results import build
@@ -146,8 +147,9 @@ def build_pages(conn: sqlite3.Connection, exam_id: int, order: str = ORDER_SCAN)
 
     scans = ScanStore(conn).pages(exam_id, MATCHED)
     if order == ORDER_STUDENT:
-        position = {s.student_id: i for i, s in enumerate(store.exam_students(exam_id))}
-        scans.sort(key=lambda s: (position.get(s.student_id, 1e9), s.page))
+        # أبجدياً بالاسم (لا بترتيب الإدخال)، ثم صفحات كل طالب بالتسلسل
+        names = {s.student_id: name_key(s.full_name) for s in store.exam_students(exam_id)}
+        scans.sort(key=lambda s: (names.get(s.student_id, "\uffff"), s.student_id, s.page))
     pages = []
     for scan in scans:
         r = results.get(scan.student_id)
