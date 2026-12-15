@@ -13,6 +13,7 @@ from ..core.grading import GradingStore
 from ..core.roster import Roster
 from ..core.scans import ScanStore
 from ..core.settings import Settings
+from .annual_page import AnnualPage
 from .archive_page import ArchivePage
 from .classes_page import ClassesPage
 from .exam_editor_page import ExamEditorPage
@@ -51,8 +52,9 @@ class MainWindow(QMainWindow):
         self.results = ResultsPage(conn, self.store, self.roster)
         self.printing = PrintPage(conn, self.store, self.settings)
         self.archive = ArchivePage(conn, self.store)
+        self.annual = AnnualPage(conn, self.store, self.settings)
         self.pages = [self.home, self.classes, self.students, self.exams, self.editor, self.scan, self.grading,
-                      self.results, self.printing, self.archive]
+                      self.results, self.printing, self.archive, self.annual]
 
         central = QWidget()
         layout = QHBoxLayout(central)
@@ -74,7 +76,7 @@ class MainWindow(QMainWindow):
         side.addWidget(subtitle)
 
         self.nav = QButtonGroup(self)
-        for index, text in enumerate(("الرئيسية", "الصفوف والشعب", "إدارة الطلاب", "الامتحانات", "استيراد الأوراق", "تصحيح الامتحانات", "سجل الدرجات", "طباعة الدرجات", "أرشيف الامتحانات")):
+        for index, text in enumerate(("الرئيسية", "الصفوف والشعب", "إدارة الطلاب", "الامتحانات", "استيراد الأوراق", "تصحيح الامتحانات", "سجل الدرجات", "السعي السنوي", "طباعة الدرجات", "أرشيف الامتحانات")):
             button = QPushButton(text)
             button.setCheckable(True)
             self.nav.addButton(button, index)
@@ -112,8 +114,8 @@ class MainWindow(QMainWindow):
         self.show_page(0)
 
     # زر الشريط ← رقم الصفحة (المحرّر صفحة داخلية بلا زر، ويُضاء زر «الامتحانات» عند فتحه)
-    NAV_PAGES = {0: 0, 1: 1, 2: 2, 3: 3, 4: 5, 5: 6, 6: 7, 7: 8, 8: 9}
-    PAGE_NAV = {0: 0, 1: 1, 2: 2, 3: 3, 4: 3, 5: 4, 6: 5, 7: 6, 8: 7, 9: 8}
+    NAV_PAGES = {0: 0, 1: 1, 2: 2, 3: 3, 4: 5, 5: 6, 6: 7, 7: 10, 8: 8, 9: 9}
+    PAGE_NAV = {0: 0, 1: 1, 2: 2, 3: 3, 4: 3, 5: 4, 6: 5, 7: 6, 10: 7, 8: 8, 9: 9}
 
     def show_page(self, index: int) -> None:
         self.nav.button(self.PAGE_NAV[index]).setChecked(True)

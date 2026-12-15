@@ -85,6 +85,7 @@ class Exam:
     target_pages: int = 0        # 0 = حسب المحتوى؛ N = اضبط أسطر الإجابة ليتسع الامتحان في N صفحات
     questions_per_page: int = 0  # 0 = حسب المحتوى؛ N = كل صفحة فيها N أسئلة تملؤها (الأول ربعها)
     makeup_of: int | None = None  # امتحان ملحق: رقم الامتحان الأصلي الذي تُضاف إليه درجاته
+    period: str = ""              # موقعه في السعي السنوي (انظر core/annual.py)؛ فارغ = يُستنتج تلقائياً
 
     @property
     def approved(self) -> bool:
@@ -124,7 +125,7 @@ def _exam(r: sqlite3.Row) -> Exam:
         r["id"], r["name"], r["subject"], r["section_id"], r["section_name"], r["grade_name"], r["exam_date"],
         r["total_marks"], r["duration_minutes"], r["school_name"], r["status"], r["sheets_file"],
         r["answer_count"], r["instructions"], r["label_style"], r["target_pages"],
-        r["page_per_question"], r["makeup_of"],
+        r["page_per_question"], r["makeup_of"], r["period"],
     )
 
 
@@ -212,6 +213,15 @@ class ExamStore:
                     " SELECT ?, position, text, image, max_marks, answer_lines, lines_fixed FROM parts"
                     " WHERE question_id = ? ORDER BY position, id", (qid, q["id"]))
         return new_id
+
+    def set_period(self, exam_id: int, period: str) -> None:
+        """موقع الامتحان في السعي السنوي؛ يُعدَّل في أي وقت ولا يمس الأوراق أو الدرجات."""
+        from .annual import PERIODS
+        if period not in PERIODS:
+            raise AppError("تصنيف الامتحان غير صالح.")
+        self.get_exam(exam_id)
+        with self.conn:
+            self.conn.execute("UPDATE exams SET period = ? WHERE id = ?", (period, exam_id))
 
     def set_date(self, exam_id: int, exam_date: str) -> None:
         """تاريخ الامتحان يحدد سنته الدراسية في السجل؛ يُصحَّح حتى بعد الاعتماد."""

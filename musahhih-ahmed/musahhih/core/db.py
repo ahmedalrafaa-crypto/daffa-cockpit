@@ -185,6 +185,11 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE exams ADD COLUMN makeup_of INTEGER REFERENCES exams(id) ON DELETE RESTRICT;
     """,
+    # 13 — موقع الامتحان في السعي السنوي: شهر الفصل الأول، نصف السنة، شهر الفصل الثاني، أو لا يُحتسب
+    #      (فارغ = يُستنتج من التاريخ والاسم)
+    """
+    ALTER TABLE exams ADD COLUMN period TEXT NOT NULL DEFAULT '';
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)
