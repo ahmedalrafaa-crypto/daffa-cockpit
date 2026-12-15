@@ -1,0 +1,135 @@
+"""النافذة الرئيسية: شريط جانبي للتنقل وصفحات المحتوى."""
+from __future__ import annotations
+
+import sqlite3
+
+from PySide6.QtWidgets import (
+    QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow, QPushButton, QStackedWidget, QVBoxLayout, QWidget,
+)
+
+from .. import APP_NAME, APP_SUBTITLE, __version__
+from ..core.exams import ExamStore
+from ..core.grading import GradingStore
+from ..core.roster import Roster
+from ..core.scans import ScanStore
+from ..core.settings import Settings
+from .annual_page import AnnualPage
+from .archive_page import ArchivePage
+from .classes_page import ClassesPage
+from .exam_editor_page import ExamEditorPage
+from .exams_page import ExamsPage
+from .grading_page import GradingPage
+from .home_page import HomePage
+from .print_page import PrintPage
+from .results_page import ResultsPage
+from .scan_page import ScanPage
+from .students_page import StudentsPage
+
+# أقسام لم تُنفَّذ بعد: تظهر معطّلة مع رقم مرحلتها، حتى لا يوجد زر شكلي.
+UPCOMING = [
+    ("النسخ الاحتياطي", 7),
+]
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, conn: sqlite3.Connection):
+        super().__init__()
+        self.setWindowTitle(f"{APP_NAME} — {APP_SUBTITLE}")
+        self.resize(1180, 740)
+        self.setMinimumSize(1100, 640)
+        self.roster = Roster(conn)
+
+        self.home = HomePage(self.roster)
+        self.classes = ClassesPage(self.roster)
+        self.students = StudentsPage(self.roster)
+        self.store = ExamStore(conn)
+        self.settings = Settings(conn)
+        self.exams = ExamsPage(self.store, self.roster, self.settings)
+        self.editor = ExamEditorPage(self.store, self.roster, self.settings)
+        # محرّر الامتحان صفحة داخلية تُفتح من قائمة الامتحانات وليس لها زر في الشريط
+        self.scan = ScanPage(self.store, ScanStore(conn))
+        self.grading = GradingPage(self.store, ScanStore(conn), GradingStore(conn), self.settings)
+        self.results = ResultsPage(conn, self.store, self.roster)
+        self.printing = PrintPage(conn, self.store, self.settings)
+        self.archive = ArchivePage(conn, self.store)
+        self.annual = AnnualPage(conn, self.store, self.settings)
+        self.pages = [self.home, self.classes, self.students, self.exams, self.editor, self.scan, self.grading,
+                      self.results, self.printing, self.archive, self.annual]
+
+        central = QWidget()
+        layout = QHBoxLayout(central)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        self.setCentralWidget(central)
+
+        sidebar = QFrame()
+        sidebar.setObjectName("sidebar")
+        sidebar.setFixedWidth(250)
+        side = QVBoxLayout(sidebar)
+        side.setContentsMargins(0, 0, 0, 12)
+        side.setSpacing(0)
+        name = QLabel(APP_NAME)
+        name.setObjectName("appTitle")
+        subtitle = QLabel(APP_SUBTITLE)
+        subtitle.setObjectName("appSubtitle")
+        side.addWidget(name)
+        side.addWidget(subtitle)
+
+        self.nav = QButtonGroup(self)
+        for index, text in enumerate(("الرئيسية", "الصفوف والشعب", "إدارة الطلاب", "الامتحانات", "استيراد الأوراق", "تصحيح الامتحانات", "سجل الدرجات", "السعي السنوي", "طباعة الدرجات", "أرشيف الامتحانات")):
+            button = QPushButton(text)
+            button.setCheckable(True)
+            self.nav.addButton(button, index)
+            side.addWidget(button)
+        self.nav.idClicked.connect(lambda i: self.show_page(self.NAV_PAGES[i]))
+        new_exam = QPushButton("＋ إنشاء امتحان جديد")
+        new_exam.clicked.connect(self._new_exam)
+        side.addWidget(new_exam)
+
+        note = QLabel("أقسام قيد الإنجاز")
+        note.setObjectName("sidebarNote")
+        side.addWidget(note)
+        for text, phase in UPCOMING:
+            button = QPushButton(f"{text}  (المرحلة {phase})")
+            button.setEnabled(False)
+            side.addWidget(button)
+        side.addStretch()
+        version = QLabel(f"الإصدار {__version__}")
+        version.setObjectName("sidebarNote")
+        side.addWidget(version)
+
+        self.stack = QStackedWidget()
+        for page in self.pages:
+            self.stack.addWidget(page)
+        layout.addWidget(sidebar)
+        layout.addWidget(self.stack, 1)
+
+        self.home.open_classes.connect(lambda: self.show_page(1))
+        self.home.open_students.connect(lambda: self.show_page(2))
+        self.classes.open_section.connect(self._open_section)
+        self.exams.open_exam.connect(self._open_exam)
+        self.editor.back.connect(lambda: self.show_page(3))
+        self.grading.import_requested.connect(lambda exam_id: (self.scan.select_exam(exam_id), self.show_page(5)))
+        self.editor.import_requested.connect(lambda: (self.scan.select_exam(self.editor.exam_id), self.show_page(5)))
+        self.show_page(0)
+
+    # زر الشريط ← رقم الصفحة (المحرّر صفحة داخلية بلا زر، ويُضاء زر «الامتحانات» عند فتحه)
+    NAV_PAGES = {0: 0, 1: 1, 2: 2, 3: 3, 4: 5, 5: 6, 6: 7, 7: 10, 8: 8, 9: 9}
+    PAGE_NAV = {0: 0, 1: 1, 2: 2, 3: 3, 4: 3, 5: 4, 6: 5, 7: 6, 10: 7, 8: 8, 9: 9}
+
+    def show_page(self, index: int) -> None:
+        self.nav.button(self.PAGE_NAV[index]).setChecked(True)
+        self.pages[index].refresh()
+        self.stack.setCurrentIndex(index)
+
+    def _open_section(self, section_id: int) -> None:
+        self.show_page(2)
+        self.students.show_section(section_id)
+
+    def _new_exam(self) -> None:
+        self.show_page(3)
+        self.exams.new_exam()
+
+    def _open_exam(self, exam_id: int) -> None:
+        self.editor.load(exam_id)
+        self.show_page(4)
