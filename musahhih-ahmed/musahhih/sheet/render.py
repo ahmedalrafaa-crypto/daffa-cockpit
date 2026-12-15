@@ -75,6 +75,22 @@ def draw_total_box(painter: QPainter, x: float, y: float, w: float, h: float) ->
     painter.drawRect(rect(x, y, w, h))
 
 
+def draw_question_total(painter: QPainter, y: float, label: str) -> None:
+    """مربع مجموع السؤال في عمود الدرجات: رأس أسود فيه «مجموع س1» بخط أبيض، وتحته خانة رمادية
+    بإطار سميك يكتب فيها المدرّس المجموع. أعرض وأطول من مربع الفرع ليُعرف من النظرة الأولى."""
+    x, w = g.TOTAL_BOX_X, g.TOTAL_BOX_W
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(BLACK)
+    painter.drawRect(rect(x, y, w, g.TOTAL_HEAD_H))
+    painter.setPen(QColor(255, 255, 255))
+    draw_text(painter, label, fitted_font(painter, label, 2.9, w - 1, True), x + 0.5, y, w - 1, g.TOTAL_HEAD_H,
+              CENTER, Qt.AlignmentFlag.AlignVCenter, False)
+    draw_total_box(painter, x, y + g.TOTAL_HEAD_H, w, g.TOTAL_BOX_H)
+    painter.setPen(_pen(0.8))
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.drawRect(rect(x, y, w, g.TOTAL_HEAD_H + g.TOTAL_BOX_H))
+
+
 def display_date(iso: str) -> str:
     """2026-11-15 ← 15/11/2026 معزولاً حتى لا يقلب النص العربي ترتيب أجزائه."""
     parts = iso.split("-")
@@ -134,7 +150,7 @@ class SheetRenderer:
         self._y = self.first_top
         self._page_top = self.first_top
         self.part_lines = {}
-        box_x = g.GUTTER_X + (g.GUTTER_W - g.MARK_BOX_W) / 2
+        box_x = g.TOTAL_BOX_X + (g.TOTAL_BOX_W - g.PART_BOX_W) / 2   # مربع الفرع في وسط مربع المجموع
 
         for qi, question in enumerate(self.questions):
             single = len(question.parts) == 1
@@ -162,8 +178,10 @@ class SheetRenderer:
             y = self._y
             title = question_title(qi)
             total = f"({format_marks(question.total)} {marks_word(question.total)})"
-            self._add(lambda p, y=y, title=title, total=total: self._draw_band(p, y, title, total, title))
-            self._box("question_mark", question.id, None, box_x, y, g.MARK_BOX_W, g.QUESTION_BAND_H)
+            label = f"مجموع س{qi + 1}"
+            self._add(lambda p, y=y, title=title, total=total, label=label: self._draw_band(p, y, title, total, label))
+            self._box("question_mark", question.id, None, g.TOTAL_BOX_X, y + g.TOTAL_HEAD_H, g.TOTAL_BOX_W,
+                      g.TOTAL_BOX_H)
             self._y += g.QUESTION_BAND_H + gap
             if question.intro:
                 y = self._y
@@ -177,9 +195,9 @@ class SheetRenderer:
                 self._add(lambda p, top=top, label=label, b=b: self._draw_part_text(p, top, label, b.before, b.before_h, body))
                 if not single:
                     # حرف الفرع مع درجته تحت مربعه («أ من 4»)؛ RLM يُبقي الترتيب صحيحاً مع A B C
-                    caption = f"\u200f{part_letter(pi, self.exam.label_style)} من {format_marks(part.max_marks)}"
+                    caption = f"\u200fفرع {part_letter(pi, self.exam.label_style)} من {format_marks(part.max_marks)}"
                     self._add(lambda p, top=top, caption=caption: self._draw_part_box(p, box_x, top, caption))
-                    self._box("part_mark", question.id, part.id, box_x, top, g.MARK_BOX_W, g.MARK_BOX_H)
+                    self._box("part_mark", question.id, part.id, box_x, top, g.PART_BOX_W, g.PART_BOX_H)
                 y = top + b.before_h + 1
                 if b.image is not None:
                     ix = g.CONTENT_X + (g.CONTENT_W - b.image_w) / 2
@@ -215,7 +233,7 @@ class SheetRenderer:
         width = g.CONTENT_W - (0 if single else 8)
         before_h = text_height(painter, before, body, width) if before else 0.0
         if not single:
-            before_h = max(before_h, g.MARK_BOX_H + 4.5)  # مكان الخانة وعبارة «من ..» تحتها
+            before_h = max(before_h, g.PART_BOX_H + 4.5)  # مكان الخانة وعبارة «من ..» تحتها
         after_h = text_height(painter, after, body, width) if after else 0.0
         fixed = before_h + 1 + (image_h + 2 if image is not None else 0) + (after_h + 1 if after else 0) + 2
         capacity = g.CONTENT_BOTTOM - g.NEXT_PAGE_TOP - g.QUESTION_BAND_H - 4
@@ -278,16 +296,8 @@ class SheetRenderer:
         center = Qt.AlignmentFlag.AlignVCenter
         draw_text(p, title, font(4.6, True), g.CONTENT_X + 2, y, g.CONTENT_W - 4, g.QUESTION_BAND_H, RIGHT, center, False)
         draw_text(p, total, font(3.8), g.CONTENT_X + 2, y, g.CONTENT_W - 4, g.QUESTION_BAND_H, LEFT, center, False)
-        box_x = g.GUTTER_X + (g.GUTTER_W - g.MARK_BOX_W) / 2
-        draw_total_box(p, box_x, y, g.MARK_BOX_W, g.QUESTION_BAND_H)
-        if caption:   # «مجموع / السؤال الأول» تحت مربعه: يفصله بوضوح عن مربع الفرع الأول
-            p.setPen(BLACK)
-            width = g.GUTTER_W + 2
-            x0 = g.GUTTER_X - 1
-            top = y + g.QUESTION_BAND_H + 0.3
-            draw_text(p, "مجموع", fitted_font(p, "مجموع", 2.7, width, True), x0, top, width, 3.8, CENTER, wrap=False)
-            draw_text(p, caption, fitted_font(p, caption, 2.7, width, True, min_mm=1.9), x0, top + 3.8, width, 3.8,
-                      CENTER, wrap=False)
+        if caption:
+            draw_question_total(p, y, caption)
 
     @staticmethod
     def _draw_part_text(p: QPainter, top: float, label: str, text: str, text_h: float, body) -> None:
@@ -301,9 +311,11 @@ class SheetRenderer:
 
     @staticmethod
     def _draw_part_box(p: QPainter, x: float, top: float, caption: str) -> None:
-        draw_mark_box(p, x, top, g.MARK_BOX_W, g.MARK_BOX_H)
+        draw_mark_box(p, x, top, g.PART_BOX_W, g.PART_BOX_H)
         p.setPen(GREY)
-        draw_text(p, caption, font(2.8), x, top + g.MARK_BOX_H + 0.3, g.MARK_BOX_W, 4, CENTER, wrap=False)
+        width = g.TOTAL_BOX_W
+        draw_text(p, caption, fitted_font(p, caption, 2.7, width), g.TOTAL_BOX_X, top + g.PART_BOX_H + 0.3, width, 4,
+                  CENTER, wrap=False)
 
     @staticmethod
     def _draw_lines(p: QPainter, y: float, lines: int) -> None:

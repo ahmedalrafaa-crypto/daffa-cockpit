@@ -8,39 +8,38 @@ from PySide6.QtCore import QMarginsF, QSizeF
 from PySide6.QtGui import QPageLayout, QPageSize, QPdfWriter, QTextDocument
 
 from ..core.errors import AppError
-from ..core.exams import format_marks, part_letter, question_title
+from ..core.exams import format_marks, question_title
 from ..core.results import Register
 from ..core.results_export import percent, status_text
 from ..core.numwords import in_words
-from ..core.roster import format_student_code
 from .render import display_date
 from .text import FONT_FAMILY, font
+
+
+WIDTHS = {0: " width='4%'", 1: " width='24%'"}   # «ت» ضيق، والاسم عريض
 
 
 def _cell(value) -> str:
     return "—" if value is None else format_marks(value)
 
 
-def register_html(register: Register, grade_name: str, section_name: str, with_parts: bool) -> str:
+def register_html(register: Register, grade_name: str, section_name: str, with_parts: bool = False) -> str:
+    """السجل المطبوع: الاسم ثم النهائية مباشرة ثم مجموع كل سؤال (بلا تفاصيل الفروع)، بترتيب الصفوف كما وصلت."""
     exam, questions = register.exam, register.questions
-    heads = ["ت", "الرقم", "اسم الطالب"]
-    for qi, q in enumerate(questions):
-        if with_parts and len(q.parts) > 1:
-            heads += [f"{question_title(qi)}<br>{part_letter(pi, exam.label_style)} ({format_marks(p.max_marks)})"
-                      for pi, p in enumerate(q.parts)]
-        heads.append(f"{question_title(qi)}<br>({format_marks(q.total)})")
-    heads += [f"النهائية<br>({format_marks(exam.total_marks)})", "كتابةً", "الحالة"]
+    heads = ["ت", "اسم الطالب", f"النهائية<br>(من {format_marks(exam.total_marks)})", "النهائية كتابةً"]
+    heads += [f"{question_title(qi)}<br>(من {format_marks(q.total)})" for qi, q in enumerate(questions)]
+    heads.append("الحالة")
+    # جداول Qt لا تدعم الاتجاه من اليمين، فتُكتب الأعمدة معكوسة ليظهر «ت» ثم الاسم في أقصى اليمين
     rows = []
     for i, r in enumerate(register.results, start=1):
-        cells = [str(i), format_student_code(r.student_id), escape(r.full_name)]
-        for qi, q in enumerate(questions):
-            if with_parts and len(q.parts) > 1:
-                cells += [_cell(r.parts.get(p.id)) for p in q.parts]
+        cells = [str(i), f"<p align='right'>{escape(r.full_name)}</p>", f"<b>{_cell(r.final)}</b>",
+                 in_words(r.final) if r.final is not None else "—"]
+        for qi in range(len(questions)):
             value = _cell(r.questions[qi])
             cells.append(value if r.counted[qi] or not r.complete else f"<i style='color:#888'>{value}</i>")
-        cells += [f"<b>{_cell(r.final)}</b>", in_words(r.final) if r.final is not None else "—", status_text(r)]
+        cells.append(status_text(r))
         shade = " style='background:#f4f6f8'" if i % 2 == 0 else ""
-        rows.append(f"<tr{shade}>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>")
+        rows.append(f"<tr{shade}>" + "".join(f"<td align='center'>{c}</td>" for c in reversed(cells)) + "</tr>")
     s = register.stats()
     avg = "—" if s["average"] is None else format_marks(round(s["average"], 2))
     note = f" · يُحتسب أفضل {exam.answer_count} أسئلة (غير المحتسب بخط مائل)" if exam.answer_count else ""
@@ -50,7 +49,7 @@ def register_html(register: Register, grade_name: str, section_name: str, with_p
 <p align="center">{escape(exam.school_name)} · الصف: {escape(grade_name)} / شعبة {escape(section_name)}
  · التاريخ: {display_date(exam.exam_date)} · الدرجة الكلية: {format_marks(exam.total_marks)}{note}</p>
 <table width="100%" border="1" cellspacing="0" cellpadding="3" style="border-collapse:collapse" align="center">
-<tr style="background:#eaf0f3">{''.join(f'<th>{h}</th>' for h in heads)}</tr>
+<tr style="background:#eaf0f3">{''.join(reversed([f"<th{WIDTHS.get(i, '')}>{h}</th>" for i, h in enumerate(heads)]))}</tr>
 {''.join(rows)}
 </table>
 <p>عدد الطلاب: {s['students']} · الغائبون: {s['absent']} · تصحيحهم ناقص: {s['incomplete']} ·
@@ -61,7 +60,7 @@ def register_html(register: Register, grade_name: str, section_name: str, with_p
 
 
 def write_register_pdf(register: Register, path: Path | str, grade_name: str, section_name: str,
-                       with_parts: bool = True) -> None:
+                       with_parts: bool = False) -> None:
     writer = QPdfWriter(str(path))
     writer.setPageLayout(QPageLayout(QPageSize(QPageSize.PageSizeId.A4), QPageLayout.Orientation.Landscape,
                                      QMarginsF(10, 10, 10, 10), QPageLayout.Unit.Millimeter))

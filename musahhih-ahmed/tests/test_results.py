@@ -169,3 +169,16 @@ def test_renamed_student_shows_new_name_in_register(qapp, data_dir, store, conn,
     assert store.exam_students(exam)[0].full_name == "أحمد محمد علي حسين"
     names = [r.full_name for r in results.combined(conn, exam).results]
     assert "أحمد محمد علي حسين" in names and first.full_name not in names
+
+
+def test_printed_register_columns_name_then_final_then_questions(graded_exam, store, conn):
+    """في الورقة المطبوعة من اليمين إلى اليسار: الاسم، النهائية، النهائية كتابةً، ثم مجموع كل سؤال."""
+    from musahhih.sheet.register_pdf import register_html
+    exam, grading, students = graded_exam
+    register = results.combined(conn, exam)
+    heads = register_html(register, "الرابع العلمي", "أ").split("<tr", 2)[1]
+    assert "/ أ" not in heads and "الرقم" not in heads          # بلا أعمدة فروع ولا رقم تعريفي
+    # جداول Qt تُرسم من اليسار، فترتيب الأعمدة في HTML معكوس: آخرها (الاسم) يظهر في أقصى اليمين
+    order = [heads.index(t) for t in ("اسم الطالب", "النهائية<br>", "كتابةً", "السؤال الأول", "السؤال الثاني")]
+    assert order == sorted(order, reverse=True)
+    assert heads.split("<th")[-1].split(">", 1)[1].startswith("ت<")    # «ت» آخر عمود = أقصى اليمين

@@ -210,14 +210,16 @@ def test_long_titles_are_shrunk_not_clipped(qapp, data_dir, store, conn, section
 
 
 def test_question_total_box_is_labelled_and_distinct(approved, store):
-    """تحت مربع مجموع كل سؤال عبارة «مجموع السؤال ...»، ولا تتداخل مع مربع الفرع الأول."""
+    """مربع مجموع السؤال أعرض من مربع الفرع، فوقه رأس أسود «مجموع س1»، ومنفصل بوضوح عن مربع الفرع الأول."""
     exam, path = approved
     doc = pymupdf.open(path)
     boxes = store.layout(exam)
     for q in store.questions(exam):
         total = next(b for b in boxes if b.kind == "question_mark" and b.question_id == q.id)
-        first_part = min((b for b in boxes if b.kind == "part_mark" and b.question_id == q.id), key=lambda b: b.y)
-        assert first_part.y - (total.y + total.h) >= g.QUESTION_GAP - 0.01      # مكان العبارة بين المربعين
-        # العبارة مطبوعة فعلاً في تلك المسافة (حبر داكن بين المربعين داخل عمود الدرجات)
-        gap = _mm(_gray(doc[total.page - 1]), g.GUTTER_X, total.y + total.h + 0.5, g.GUTTER_W, g.QUESTION_GAP - 1)
-        assert gap.min() < 128
+        parts = [b for b in boxes if b.kind == "part_mark" and b.question_id == q.id]
+        first_part = min(parts, key=lambda b: b.y)
+        assert first_part.y - (total.y + total.h) >= 3 - 0.01        # فراغ واضح بين المربعين
+        assert all(total.w > p.w and total.h > p.h for p in parts)  # المجموع أكبر من الفرع
+        # الرأس الأسود فوق خانة المجموع مطبوع فعلاً
+        head = _mm(_gray(doc[total.page - 1]), total.x + 1, total.y - g.TOTAL_HEAD_H + 0.6, total.w - 2, 1)
+        assert np.median(head) < 100

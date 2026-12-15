@@ -23,7 +23,8 @@ from ..core import printing
 from ..core.errors import AppError
 from ..core.exams import ExamStore
 from ..core.printing import ORDER_STUDENT, PrintSettings
-from ..core.results import academic_year, combined
+from ..core.results import Register, academic_year, combined
+from ..core.roster import name_key
 from ..core.results_export import export_excel
 from ..core.scans import ScanStore
 from ..core.settings import Settings
@@ -141,7 +142,9 @@ def create(conn: sqlite3.Connection, exam_id: int,
             name = pages[indices[0]].full_name
             write(indices, work / STUDENTS_DIR / safe_name(f"{order.get(student_id, 0):02d} - {name}.pdf"))
             step()
-        write_register_pdf(register, work / "سجل الدرجات.pdf", exam.grade_name, exam.section_name)
+        alphabetical = Register(register.exam, register.questions,
+                                sorted(register.results, key=lambda r: name_key(r.full_name)))
+        write_register_pdf(alphabetical, work / "سجل الدرجات.pdf", exam.grade_name, exam.section_name)
         export_excel(register, work / "سجل الدرجات.xlsx", exam.grade_name, exam.section_name)
         step()
     except AppError:

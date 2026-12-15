@@ -193,6 +193,11 @@ class ResultsPage(QWidget):
         needle = name_key(self.search.text())
         if needle:
             rows = [r for r in rows if needle in name_key(r.full_name) or needle in format_student_code(r.student_id)]
+        return self._sorted(rows)
+
+    def _sorted(self, rows):
+        """بترتيب «الترتيب:» المختار (أبجدياً افتراضياً)؛ يُستعمل للجدول وللسجل المطبوع."""
+        rows = list(rows)
         key = self.sort_box.currentData()
         if key == "name":
             rows.sort(key=lambda r: name_key(r.full_name))
@@ -331,7 +336,9 @@ class ResultsPage(QWidget):
             return
         path = paths.exam_dir(self.register.exam.id) / "results.pdf"
         try:
-            write_register_pdf(self.register, path, *self._names(), with_parts=self.parts_box.isChecked())
+            ordered = results.Register(self.register.exam, self.register.questions,
+                                       self._sorted(self.register.results))
+            write_register_pdf(ordered, path, *self._names())
         except AppError as exc:
             dialogs.error(self, str(exc))
             return
