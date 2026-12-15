@@ -137,3 +137,22 @@ def test_pass_rate_edge_cases():
     from musahhih.core.results_export import percent
     assert percent(None) == "—"
     assert percent(50.0) == "\u206650%\u2069" and percent(66.7) == "\u206666.7%\u2069"
+
+
+def test_wrong_year_warning_and_date_fix(qapp, data_dir, store, conn, exam, monkeypatch):
+    from musahhih.core.roster import Roster
+    from musahhih.sheet import workflow
+    from musahhih.ui import exam_dialogs
+    from musahhih.ui.main_window import MainWindow
+    workflow.approve(store, Roster(conn), exam)
+    store.set_date(exam, "2025-03-01")                      # تاريخ خاطئ: سنة 2024-2025
+    monkeypatch.setattr(exam_dialogs.DateDialog, "exec", lambda self: 1)
+    monkeypatch.setattr(exam_dialogs.DateDialog, "value", lambda self: "2026-11-15")
+    window = MainWindow(conn)
+    window.show_page(7)
+    page = window.results
+    page.select_exam(exam)
+    assert not page.year_warning.isHidden() and "2024-2025" in page.year_warning_text.text()
+    page.date_button.click()
+    assert store.get_exam(exam).exam_date == "2026-11-15"
+    assert page.exam_box.currentData() == exam and page.year_warning.isHidden()

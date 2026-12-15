@@ -343,12 +343,47 @@ class ScanPage(QWidget):
         exam_id = self._exam_id()
         graded = self.scans.graded_students(exam_id, ids)
         names = {s.student_id: s.full_name for s in self.store.exam_students(exam_id)}
+        matched = [i for i in ids if self.scans.get(i).status == MATCHED]
+        if self.scans.graded_students(exam_id, matched) and not self._archive_before_delete(exam_id):
+            return False
         text = f"هل تريد حذف {what} ({len(ids)} ورقة) مع صورها؟\nلا يمكن التراجع عن الحذف."
         if graded:
             text += ("\n\nتنبيه: لهؤلاء درجات محفوظة: " + "، ".join(names.get(s, "") for s in graded[:6])
                      + (" …" if len(graded) > 6 else "")
                      + ".\nالدرجات لا تُحذف، لكنهم سيظهرون بلا أوراق حتى تعيد استيراد أوراقهم.")
         return dialogs.confirm(self, text, yes="حذف")
+
+    def _archive_before_delete(self, exam_id: int) -> bool:
+        """أوراق مصححة: صورها لازمة لطباعة الدرجات وللأرشيف ولمراجعة التصحيح.
+        لا تُحذف قبل أن يُحفظ أرشيف محدَّث للامتحان (فيه الأوراق وعليها الدرجات)."""
+        from ..sheet import archive
+        if archive.is_current(self.store.conn, exam_id):
+            return True
+        if not dialogs.confirm(
+            self,
+            "هذه أوراق مصححة، وصورها يحتاجها البرنامج في:\n"
+            "• طباعة الدرجات على الأوراق\n• أرشيف الامتحان\n• مراجعة التصحيح إن اعترض طالب\n\n"
+            "ولم يُؤرشف هذا الامتحان بعد (أو تغيرت درجاته بعد أرشفته).\n"
+            "لا يُسمح بحذفها إلا بعد حفظ أرشيف محدَّث فيه الأوراق وعليها الدرجات. هل تريد الأرشفة الآن؟\n\n"
+            "نصيحة: لا حاجة لحذف الأوراق بعد التصحيح أصلاً؛ مساحتها صغيرة.",
+            yes="أرشفة الآن ثم متابعة الحذف", no="إلغاء الحذف",
+        ):
+            return False
+        progress = QProgressDialog("جارٍ أرشفة الامتحان قبل الحذف…", "إيقاف", 0, 100, self)
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.setMinimumDuration(0)
+
+        def report(done: int, total: int) -> bool:
+            progress.setMaximum(max(total, 1))
+            progress.setValue(done)
+            QApplication.processEvents()
+            return not progress.wasCanceled()
+
+        ok = self._try(lambda: archive.create(self.store.conn, exam_id, report))
+        progress.close()
+        if ok:
+            dialogs.info(self, f"تم حفظ الأرشيف في:\n{archive.info(self.store.conn, exam_id).folder}")
+        return ok
 
     def _delete(self) -> None:
         ids = self._selected_ids()

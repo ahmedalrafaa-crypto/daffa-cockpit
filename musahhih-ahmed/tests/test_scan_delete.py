@@ -102,6 +102,10 @@ def test_import_page_delete_actions(imported, store, conn, monkeypatch):
             model.select(page.table.model().index(r, 0),
                          QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows)
 
+    # الأوراق المصححة لا تُحذف إلا بعد أرشيف محدَّث للامتحان
+    from musahhih.sheet import archive
+    archive.create(conn, exam)
+
     # حذف ورقتين محددتين، مع تنبيه بأسماء من لهم درجات
     pick(0, 1)
     assert page._selected_ids() and len(page._selected_ids()) == 2 and "(2)" in page.delete_button.text()
@@ -127,3 +131,29 @@ def test_import_page_delete_actions(imported, store, conn, monkeypatch):
     answers.extend([True, True])
     page._delete_all()
     assert scans.pages(exam) == [] and page.table.rowCount() == 0 and not page.delete_all_button.isEnabled()
+
+
+def test_graded_sheets_need_current_archive_before_delete(qapp, data_dir, store, conn, exam, tmp_path, monkeypatch):
+    from musahhih.core.grading import GradingStore
+    from musahhih.sheet import archive
+    from musahhih.ui import dialogs
+    from musahhih.ui.main_window import MainWindow
+    from tests.test_makeup import _grade, _import
+    from musahhih.core.roster import Roster
+    from musahhih.sheet import workflow
+    pdf = workflow.approve(store, Roster(conn), exam)
+    _import(pdf, exam, conn, tmp_path, "x")
+    _grade(GradingStore(conn), exam, store)
+    answers = []
+    monkeypatch.setattr(dialogs, "info", lambda *a, **k: None)
+    monkeypatch.setattr(dialogs, "confirm", lambda parent, text, **k: answers.append(text) or "أرشفة" not in text)
+    window = MainWindow(conn)
+    window.show_page(5)
+    page = window.scan
+    page.select_exam(exam)
+    page.filter_box.setCurrentIndex(page.filter_box.findData("all"))
+    page._delete_all()                                       # رُفضت الأرشفة ← لا حذف
+    assert ScanStore(conn).pages(exam) and "أرشفة" in answers[0]
+    monkeypatch.setattr(dialogs, "confirm", lambda *a, **k: True)
+    page._delete_all()                                       # أرشفة ثم حذف
+    assert archive.is_current(conn, exam) and not ScanStore(conn).pages(exam)

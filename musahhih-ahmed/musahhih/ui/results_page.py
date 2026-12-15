@@ -4,7 +4,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QBrush, QColor, QDesktopServices, QFont, QFontMetrics
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPushButton,
+    QAbstractItemView, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPushButton,
     QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -52,6 +52,7 @@ class ResultsPage(QWidget):
         top.addStretch()
         top.addWidget(QLabel("السنة الدراسية:"))
         self.year_box = QComboBox()
+        self.year_box.setMinimumWidth(130)
         self.year_box.currentIndexChanged.connect(lambda *_: self._load_exams())
         top.addWidget(self.year_box)
         top.addWidget(QLabel("الامتحان:"))
@@ -86,6 +87,21 @@ class ResultsPage(QWidget):
         tools.addWidget(self.excel_button)
         tools.addWidget(self.print_button)
         root.addLayout(tools)
+
+        # تنبيه حين يقع تاريخ الامتحان في سنة دراسية غير الحالية (غالباً خطأ في إدخال التاريخ)
+        self.year_warning = QFrame()
+        self.year_warning.setObjectName("card")
+        warn_row = QHBoxLayout(self.year_warning)
+        self.year_warning_text = QLabel()
+        self.year_warning_text.setWordWrap(True)
+        self.year_warning_text.setStyleSheet("color: #b3261e; font-weight: bold;")
+        warn_row.addWidget(self.year_warning_text, 1)
+        self.date_button = QPushButton("تصحيح تاريخ الامتحان")
+        self.date_button.setObjectName("primary")
+        self.date_button.clicked.connect(self._fix_date)
+        warn_row.addWidget(self.date_button)
+        self.year_warning.hide()
+        root.addWidget(self.year_warning)
 
         self.table = QTableWidget()
         self.table.verticalHeader().setVisible(False)
@@ -134,7 +150,38 @@ class ResultsPage(QWidget):
     def _load(self) -> None:
         exam_id = self.exam_box.currentData()
         self.register = results.combined(self.conn, exam_id) if exam_id is not None else None
+        self._update_year_warning()
         self._fill()
+
+    def _update_year_warning(self) -> None:
+        from PySide6.QtCore import QDate
+        from .exams_page import ui_date
+        if self.register is None:
+            self.year_warning.hide()
+            return
+        exam = self.register.exam
+        year = results.academic_year(exam.exam_date)
+        now = results.academic_year(QDate.currentDate().toString("yyyy-MM-dd"))
+        self.year_warning.setVisible(year != now)
+        self.year_warning_text.setText(
+            f"تاريخ الامتحان {ui_date(exam.exam_date)} يجعله من سنة {year} لا السنة الحالية {now}. "
+            "إن كان خطأ فصحّحه.")
+
+    def _fix_date(self) -> None:
+        from .exam_dialogs import DateDialog
+        exam_id = self.exam_box.currentData()
+        if exam_id is None:
+            return
+        dialog = DateDialog(self, self.store.get_exam(exam_id).exam_date)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        try:
+            self.store.set_date(exam_id, dialog.value())
+        except AppError as exc:
+            dialogs.error(self, str(exc))
+            return
+        self.year_box.setCurrentIndex(0)      # «كل السنوات» حتى لا يختفي الامتحان بعد انتقاله لسنته
+        self.select_exam(exam_id)
 
     def _names(self) -> tuple[str, str]:
         e = self.register.exam
