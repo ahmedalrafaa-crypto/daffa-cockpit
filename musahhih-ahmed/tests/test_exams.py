@@ -84,9 +84,9 @@ def test_approve_locks_and_unapprove_unlocks(store, roster, exam, section):
     ):
         with pytest.raises(AppError):
             action()
-    # اسم الطالب في الأرشيف لا يتغير بتعديل لاحق، وطالب له ورقة لا يُحذف
+    # تصحيح اسم الطالب يظهر في الامتحان المعتمد (السجل والتصحيح)، وطالب له ورقة لا يُحذف
     roster.rename_student(students[0].student_id, "اسم معدّل")
-    assert store.exam_students(exam)[0].full_name == students[0].full_name
+    assert store.exam_students(exam)[0].full_name == "اسم معدّل"
     with pytest.raises(AppError):
         roster.delete_students([students[0].student_id])
     assert len(roster.list_students(section)) == 5

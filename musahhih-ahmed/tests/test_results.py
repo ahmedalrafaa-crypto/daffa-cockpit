@@ -156,3 +156,16 @@ def test_wrong_year_warning_and_date_fix(qapp, data_dir, store, conn, exam, monk
     page.date_button.click()
     assert store.get_exam(exam).exam_date == "2026-11-15"
     assert page.exam_box.currentData() == exam and page.year_warning.isHidden()
+
+
+def test_renamed_student_shows_new_name_in_register(qapp, data_dir, store, conn, exam):
+    from musahhih.core import results
+    from musahhih.core.roster import Roster
+    from musahhih.sheet import workflow
+    roster = Roster(conn)
+    workflow.approve(store, roster, exam)
+    first = store.exam_students(exam)[0]
+    roster.rename_student(first.student_id, "أحمد محمد علي حسين")
+    assert store.exam_students(exam)[0].full_name == "أحمد محمد علي حسين"
+    names = [r.full_name for r in results.combined(conn, exam).results]
+    assert "أحمد محمد علي حسين" in names and first.full_name not in names

@@ -488,8 +488,12 @@ class ExamStore:
     def exam_students(self, exam_id: int) -> list[ExamStudent]:
         return [
             ExamStudent(r["student_id"], r["full_name"])
+            # الاسم الحالي من قائمة الطلاب (تصحيح اسم يظهر في السجل والتصحيح والأرشيف)؛
+            # واللقطة المحفوظة وقت الاعتماد احتياط إن لم يعد الطالب موجوداً
             for r in self.conn.execute(
-                "SELECT student_id, full_name FROM exam_students WHERE exam_id = ? ORDER BY position", (exam_id,))
+                "SELECT es.student_id, COALESCE(st.full_name, es.full_name) AS full_name FROM exam_students es"
+                " LEFT JOIN students st ON st.id = es.student_id WHERE es.exam_id = ? ORDER BY es.position",
+                (exam_id,))
         ]
 
     def layout(self, exam_id: int) -> list[LayoutBox]:
