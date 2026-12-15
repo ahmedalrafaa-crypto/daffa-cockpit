@@ -97,7 +97,9 @@ def makeup_candidates(store: ExamStore, exam_id: int) -> list[ExamStudent]:
     from ..core.scans import ScanStore
     root = store.root_of(exam_id)
     scans = ScanStore(store.conn)
-    present = {r.student_id for r in scans.student_report(root) if r.present}
+    present = {r.student_id for r in scans.student_report(root) if r.present} | {
+        row[0] for row in store.conn.execute(
+            "SELECT DISTINCT student_id FROM marks WHERE exam_id = ? AND status = 'graded'", (root,))}
     taken = {s.student_id for m in store.makeups(root) if m.approved and m.id != exam_id
              for s in store.exam_students(m.id)}
     return [s for s in store.exam_students(root) if s.student_id not in present | taken]

@@ -113,3 +113,15 @@ def test_makeup_from_editor_and_results_note(graded_exam, store, conn, monkeypat
     assert makeup != exam and store.get_exam(makeup).makeup_of == exam
     assert "امتحان ملحق" in window.editor.info.text() and window.editor.approve.isVisibleTo(window.editor)
     assert not window.editor.makeup_button.isVisibleTo(window.editor)
+
+
+def test_marks_survive_deleting_original_scans(graded_exam, store, conn):
+    """حذف أوراق الامتحان الأصلي (مثلاً أثناء استيراد الملحق) لا يُخفي درجات من صُحح لهم."""
+    exam, grading, students = graded_exam
+    _grade(grading, exam, store)
+    complete = {r.student_id for r in results.combined(conn, exam).results if r.complete}
+    ScanStore(conn).delete_all(exam)
+    after = results.combined(conn, exam)
+    assert {r.student_id for r in after.results if r.complete} == complete
+    assert after.stats()["absent"] == 1
+    assert len(workflow.makeup_candidates(store, exam)) == 1   # الغائب فعلاً فقط

@@ -67,7 +67,9 @@ def build(conn: sqlite3.Connection, exam_id: int) -> Register:
     exam = store.get_exam(exam_id)
     questions = store.questions(exam_id)
     marks = grading.marks(exam_id)
-    present = {s.student_id for s in grading.students(exam_id)}
+    # حاضر: له ورقة ممسوحة، أو له درجات محفوظة (حتى لو حُذفت أوراقه أو أُعيد استيرادها لاحقاً)
+    present = {s.student_id for s in grading.students(exam_id)} | {
+        sid for (sid, _), m in marks.items() if m.status == GRADED}
     results = []
     for s in store.exam_students(exam_id):
         parts: dict[int, float | None] = {}
