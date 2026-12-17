@@ -238,8 +238,9 @@ def open_db(path: Path | str) -> sqlite3.Connection:
     if current > SCHEMA_VERSION:
         conn.close()
         raise RuntimeError(
-            "قاعدة البيانات أُنشئت بإصدار أحدث من البرنامج. "
-            "يرجى تشغيل أحدث إصدار من البرنامج."
+            "قاعدة البيانات أُنشئت بإصدار أحدث من البرنامج "
+            f"(رقم قاعدة البيانات {current}، وهذا البرنامج يعرف حتى {SCHEMA_VERSION}). "
+            "بياناتك سليمة ولم يتغير فيها شيء: انسخ أحدث إصدار من البرنامج فوق هذا ثم شغّله."
         )
     if 0 < current < SCHEMA_VERSION and not in_memory:
         _backup_before_upgrade(conn, Path(path), current)
