@@ -36,6 +36,86 @@ class NumberItem(QTableWidgetItem):
         return a < b
 
 
+class ExternalMarksDialog(QDialog):
+    """إدخال درجات تحسين لامتحان أُجري خارج البرنامج: درجة نهائية لكل طالب أعاد الامتحان."""
+
+    def __init__(self, parent, conn, exam_id: int):
+        from PySide6.QtGui import QIntValidator
+        from PySide6.QtWidgets import QDialogButtonBox
+        super().__init__(parent)
+        self.conn, self.exam_id = conn, exam_id
+        register = results.combined(conn, exam_id, external=False)
+        total = register.exam.total_marks
+        self.saved = results.external_marks(conn, exam_id)
+        self.setWindowTitle("درجات تحسين من خارج البرنامج")
+        layout = QVBoxLayout(self)
+        hint = QLabel(f"اكتب الدرجة النهائية (من {format_marks(total)}) لكل طالبة أعادت الامتحان خارج البرنامج، "
+                      "واترك الخانة فارغة لغيرها. في السجل والسعي السنوي تُعتمد الدرجة الأعلى بين الدرجتين.")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("بحث بالاسم")
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self._filter)
+        layout.addWidget(self.search)
+        rows = sorted(register.results, key=lambda r: name_key(r.full_name))
+        self.table = QTableWidget(len(rows), 3)
+        self.table.setHorizontalHeaderLabels(["اسم الطالب", "الدرجة الحالية", "درجة التحسين"])
+        self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(38)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.edits: dict[int, QLineEdit] = {}
+        for i, r in enumerate(rows):
+            self.table.setItem(i, 0, QTableWidgetItem(r.full_name))
+            current = "غائب" if r.absent else ("—" if r.final is None else format_marks(r.final))
+            item = QTableWidgetItem(current)
+            item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.table.setItem(i, 1, item)
+            edit = QLineEdit("" if r.student_id not in self.saved else format_marks(self.saved[r.student_id]))
+            edit.setValidator(QIntValidator(0, int(total), edit))
+            edit.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            edit.setPlaceholderText("—")
+            edit.setStyleSheet("margin: 2px 6px; padding: 0 4px; min-height: 28px; max-height: 28px;")
+            self.table.setCellWidget(i, 2, edit)
+            self.edits[r.student_id] = edit
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(2, 140)
+        layout.addWidget(self.table, 1)
+        buttons = QDialogButtonBox()
+        buttons.addButton("حفظ", QDialogButtonBox.ButtonRole.AcceptRole)
+        buttons.addButton("إلغاء", QDialogButtonBox.ButtonRole.RejectRole)
+        buttons.accepted.connect(self._save)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self.resize(560, 600)
+
+    def _filter(self, text: str) -> None:
+        needle = name_key(text)
+        for i in range(self.table.rowCount()):
+            self.table.setRowHidden(i, bool(needle) and needle not in name_key(self.table.item(i, 0).text()))
+
+    def values(self) -> dict[int, float | None]:
+        """ما تغيّر فقط: درجة جديدة، أو None لحذف درجة محفوظة."""
+        changed = {}
+        for sid, edit in self.edits.items():
+            text = edit.text().strip()
+            value = float(text) if text else None
+            if value != self.saved.get(sid):
+                changed[sid] = value
+        return changed
+
+    def _save(self) -> None:
+        try:
+            results.set_external_marks(self.conn, self.exam_id, self.values())
+        except AppError as exc:
+            dialogs.error(self, str(exc))
+            return
+        self.accept()
+
+
 class ResultsPage(QWidget):
     def __init__(self, conn, store: ExamStore, roster: Roster):
         super().__init__()
@@ -67,6 +147,7 @@ class ResultsPage(QWidget):
         self.search.setPlaceholderText("بحث بالاسم أو الرقم")
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(lambda *_: self._fill())
+        self.search.setMinimumWidth(170)
         tools.addWidget(self.search)
         tools.addWidget(QLabel("الترتيب:"))
         self.sort_box = QComboBox()
@@ -79,6 +160,9 @@ class ResultsPage(QWidget):
         self.parts_box.toggled.connect(lambda *_: self._fill())
         tools.addWidget(self.parts_box)
         tools.addStretch()
+        self.external_button = QPushButton("إدخال درجات تحسين…")
+        self.external_button.setToolTip("لامتحان تحسين أُجري خارج البرنامج: أدخل الدرجة النهائية فقط، وتُعتمد الأعلى")
+        self.external_button.clicked.connect(self._external)
         self.excel_button = QPushButton("تصدير إلى Excel")
         self.excel_button.clicked.connect(self._export)
         self.print_button = QPushButton("طباعة السجل")
@@ -112,7 +196,10 @@ class ResultsPage(QWidget):
         self.summary = QLabel()
         self.summary.setObjectName("pageHint")
         self.summary.setWordWrap(True)
-        root.addWidget(self.summary)
+        bottom = QHBoxLayout()
+        bottom.addWidget(self.summary, 1)
+        bottom.addWidget(self.external_button, 0, Qt.AlignmentFlag.AlignTop)
+        root.addLayout(bottom)
 
     # ---------- تحميل ----------
     def refresh(self) -> None:
@@ -213,6 +300,7 @@ class ResultsPage(QWidget):
         enabled = self.register is not None
         for w in (self.excel_button, self.print_button, self.search, self.sort_box, self.parts_box):
             w.setEnabled(enabled)
+        self.external_button.setEnabled(enabled and not self.register.exam.is_makeup)
         if not enabled:
             self.table.setRowCount(0)
             self.table.setColumnCount(0)
@@ -312,6 +400,13 @@ class ResultsPage(QWidget):
             lines.append(f"<span style='color:#b3261e'>بلا درجة (غائبون): {'، '.join(absent)}</span> — "
                          "لإدخال درجاتهم: افتح الامتحان من «الامتحانات» واضغط «امتحان ملحق للغائبين».")
         return "<br>" + "<br>".join(lines) if lines else ""
+
+    def _external(self) -> None:
+        if self.register is None or self.register.exam.is_makeup:
+            return
+        exam_id = self.register.exam.id
+        if ExternalMarksDialog(self, self.conn, exam_id).exec() == QDialog.DialogCode.Accepted:
+            self._load()
 
     # ---------- التصدير والطباعة ----------
     def _warn_incomplete(self) -> bool:

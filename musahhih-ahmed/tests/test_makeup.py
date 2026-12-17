@@ -205,3 +205,51 @@ def test_improvement_from_editor_with_student_picker(graded_exam, store, conn, m
     assert any("(17)" in t or "(25)" in t for t in shown[0])           # درجة كل طالب الحالية بجانب اسمه
     assert window.editor.late_button.text() == "إضافة طلاب للتحسين"
     assert not window.editor.improve_button.isVisibleTo(window.editor)
+
+
+def test_external_improvement_marks_typed_in_register(graded_exam, store, conn, monkeypatch):
+    """امتحان تحسين أُجري خارج البرنامج: تُدخل الدرجة النهائية يدوياً وتُعتمد الأعلى."""
+    from PySide6.QtWidgets import QDialog
+
+    from musahhih.core import annual
+    from musahhih.core.results_export import status_text
+    from musahhih.ui import results_page
+    from musahhih.ui.main_window import MainWindow
+
+    exam, grading, students = graded_exam
+    _grade(grading, exam, store, lambda p: p.max_marks - 2)            # 17 من 25
+    rows = {r.student_id: r for r in results.combined(conn, exam).results}
+    up, down = [s.student_id for s in students if not rows[s.student_id].absent][:2]
+    absent = next(sid for sid, r in rows.items() if r.absent)
+
+    with pytest.raises(AppError):
+        results.set_external_marks(conn, exam, {up: 26})                # أكبر من الدرجة الكلية
+    with pytest.raises(AppError):
+        results.set_external_marks(conn, exam, {up: 20.5})              # أعداد صحيحة فقط
+    results.set_external_marks(conn, exam, {up: 23, down: 15, absent: 19})
+    after = {r.student_id: r for r in results.combined(conn, exam).results}
+    assert after[up].final == 23 and status_text(after[up]) == "مكتمل (تحسين)" and "17" in after[up].note
+    assert after[down].final == 17 and "الأعلى" in after[down].note
+    assert after[absent].final == 19 and not after[absent].absent
+    assert results.combined(conn, exam, external=False).results[0].final in (17, None)
+    section = store.get_exam(exam).section_id
+    row = next(r for r in annual.build(conn, section, "2026-2027").rows if r.student_id == up)
+    assert row.scores[exam].value == 92                                  # 23 من 25 ← 92 من 100
+
+    # من الشاشة: حذف درجة الطالب الأول وتعديل الثاني
+    def fake_exec(dialog):
+        dialog.edits[up].setText("")
+        dialog.edits[down].setText("24")
+        assert dialog.table.cellWidget(0, 2) is not None
+        dialog._save()
+        return QDialog.DialogCode.Accepted
+    monkeypatch.setattr(results_page.ExternalMarksDialog, "exec", fake_exec)
+    window = MainWindow(conn)
+    window.show_page(7)
+    window.results.select_exam(exam)
+    assert window.results.external_button.isEnabled()
+    window.results.external_button.click()
+    assert results.external_marks(conn, exam) == {down: 24, absent: 19}
+    final = {r.student_id: r.final for r in window.results.register.results}
+    assert final[up] == 17 and final[down] == 24
+    assert "تحسّنت درجة 2" in window.results.summary.text()

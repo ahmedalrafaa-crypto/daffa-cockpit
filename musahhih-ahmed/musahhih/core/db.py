@@ -194,6 +194,16 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE exams ADD COLUMN kind TEXT NOT NULL DEFAULT '';
     """,
+    # 15 — درجة تحسين من خارج البرنامج: درجة نهائية يُدخلها المدرّس يدوياً في السجل (تُعتمد الأعلى)
+    """
+    CREATE TABLE external_marks (
+        exam_id    INTEGER NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
+        student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+        value      REAL    NOT NULL,
+        updated_at TEXT    NOT NULL DEFAULT (datetime('now')),
+        PRIMARY KEY (exam_id, student_id)
+    );
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)
