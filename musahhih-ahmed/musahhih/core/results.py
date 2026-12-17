@@ -5,7 +5,7 @@ import sqlite3
 from dataclasses import dataclass, replace
 from datetime import date
 
-from .exams import Exam, ExamStore, Question
+from .exams import IMPROVE, Exam, ExamStore, Question, format_marks
 from .grading import GRADED, GradingStore
 
 
@@ -19,7 +19,9 @@ class StudentResult:
     counted: list[bool]                      # هل يدخل السؤال في الدرجة النهائية (أجب عن N من M)
     final: float | None                      # None إن كان غائباً أو التصحيح ناقصاً
     partial: float                           # مجموع ما صُحح حتى الآن
-    source: str = ""                         # اسم الامتحان الملحق إن جاءت الدرجة منه
+    source: str = ""                         # اسم الامتحان الملحق أو التحسين إن جاءت الدرجة منه
+    source_kind: str = ""                    # '' ملحق، 'improve' تحسين
+    note: str = ""                           # توضيح للمدرّس (مثل درجتي الأصلي والتحسين)
 
     @property
     def complete(self) -> bool:
@@ -95,8 +97,9 @@ def build(conn: sqlite3.Connection, exam_id: int) -> Register:
     return Register(exam, questions, results)
 
 
-def combined(conn: sqlite3.Connection, exam_id: int) -> Register:
+def combined(conn: sqlite3.Connection, exam_id: int, external: bool = True) -> Register:
     """سجل الامتحان الأصلي مع درجات ملاحقه: الغائب عن الأصلي تؤخذ درجته من الملحق الذي حضره.
+    امتحان التحسين: تُعتمد الدرجة النهائية الأعلى بينه وبين ما سبقه (وللغائب درجة التحسين).
 
     إن اختلفت الدرجة الكلية للملحق عن الأصلي تُحوَّل درجته بالنسبة إلى درجة الأصلي.
     سجل الملحق نفسه (exam_id ملحق) يبقى سجله الخاص كما هو.
@@ -117,11 +120,25 @@ def combined(conn: sqlite3.Connection, exam_id: int) -> Register:
         part_map = {mp.id: rp.id for mq, rq in zip(makeup_questions, register.questions)
                     if len(mq.parts) == len(rq.parts) for mp, rp in zip(mq.parts, rq.parts)} if same_shape else {}
         updated = []
+        improve = makeup.kind == IMPROVE
         for r in register.results:
             m = extra.get(r.student_id)
-            if not r.absent or r.source or m is None:
+            if improve and m is not None and m.final is not None:
+                new = round(m.final * ratio, 2)
+                if r.final is not None and new <= r.final:      # درجته السابقة أعلى أو مساوية: تبقى
+                    updated.append(replace(r, note=f"أعاد للتحسين ({makeup.name}): {format_marks(new)}، "
+                                                   f"وبقيت درجته {format_marks(r.final)} لأنها الأعلى"))
+                    continue
+                if not r.absent and r.final is None:              # تصحيح الأصلي ناقص: لا مقارنة بعد
+                    updated.append(r)
+                    continue
+                before = "غائب" if r.absent else format_marks(r.final)
+                note = f"درجة التحسين {format_marks(new)} أعلى من السابقة ({before})"
+            elif not r.absent or r.source or m is None or improve:
                 updated.append(r)
                 continue
+            else:
+                note = ""
             def scale(v, ratio=ratio):
                 return None if v is None else round(v * ratio, 2)
             updated.append(replace(
@@ -129,9 +146,65 @@ def combined(conn: sqlite3.Connection, exam_id: int) -> Register:
                 questions=[scale(v) for v in m.questions] if same_shape else [None] * len(register.questions),
                 counted=m.counted if same_shape else [True] * len(register.questions),
                 final=scale(m.final), partial=scale(m.partial), source=makeup.name,
+                source_kind=makeup.kind, note=note,
             ))
         register = Register(root, register.questions, updated)
-    return register
+    return _apply_external(conn, register) if external else register
+
+
+EXTERNAL_SOURCE = "تحسين من خارج البرنامج"
+
+
+def external_marks(conn: sqlite3.Connection, exam_id: int) -> dict[int, float]:
+    """درجات التحسين المُدخلة يدوياً (امتحان أُجري خارج البرنامج): رقم الطالب ← الدرجة النهائية."""
+    return {r[0]: r[1] for r in conn.execute(
+        "SELECT student_id, value FROM external_marks WHERE exam_id = ?", (exam_id,))}
+
+
+def set_external_marks(conn: sqlite3.Connection, exam_id: int, values: dict[int, float | None]) -> None:
+    """يحفظ درجات التحسين اليدوية (None = حذف درجة الطالب). أعداد صحيحة بين 0 والدرجة الكلية."""
+    from .errors import AppError
+    exam = ExamStore(conn).get_exam(exam_id)
+    if exam.is_makeup:
+        raise AppError("تُدخل درجات التحسين في سجل الامتحان الأصلي.")
+    for value in values.values():
+        if value is not None and (value < 0 or value > exam.total_marks or value != int(value)):
+            raise AppError(f"درجة التحسين عدد صحيح من 0 إلى {format_marks(exam.total_marks)}.")
+    with conn:
+        for student_id, value in values.items():
+            if value is None:
+                conn.execute("DELETE FROM external_marks WHERE exam_id = ? AND student_id = ?",
+                             (exam_id, student_id))
+            else:
+                conn.execute(
+                    "INSERT INTO external_marks (exam_id, student_id, value) VALUES (?, ?, ?)"
+                    " ON CONFLICT(exam_id, student_id) DO UPDATE SET value = excluded.value,"
+                    " updated_at = datetime('now')", (exam_id, student_id, float(value)))
+
+
+def _apply_external(conn: sqlite3.Connection, register: Register) -> Register:
+    """درجة التحسين اليدوية: تُعتمد إن كانت أعلى (وللغائب تُعتمد كما هي)؛ لا تفاصيل أسئلة لها."""
+    marks = external_marks(conn, register.exam.id)
+    if not marks:
+        return register
+    n = len(register.questions)
+    updated = []
+    for r in register.results:
+        v = marks.get(r.student_id)
+        if v is None:
+            updated.append(r)
+        elif r.final is not None and v <= r.final:
+            updated.append(replace(r, note=f"درجة التحسين (من خارج البرنامج) {format_marks(v)}، "
+                                           f"وبقيت درجته {format_marks(r.final)} لأنها الأعلى"))
+        elif not r.absent and r.final is None:
+            updated.append(replace(r, note=f"درجة التحسين {format_marks(v)} تنتظر اكتمال تصحيح الامتحان الأصلي"))
+        else:
+            before = "غائب" if r.absent else format_marks(r.final)
+            updated.append(replace(
+                r, absent=False, parts={}, questions=[None] * n, counted=[True] * n, final=v, partial=v,
+                source=EXTERNAL_SOURCE, source_kind=IMPROVE,
+                note=f"درجة التحسين (من خارج البرنامج) {format_marks(v)} أعلى من السابقة ({before})"))
+    return Register(register.exam, register.questions, updated)
 
 
 def academic_year(iso_date: str) -> str:

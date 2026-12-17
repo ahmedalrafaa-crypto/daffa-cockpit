@@ -496,3 +496,70 @@ class LinesDialog(QDialog):
             item.setText("—" if actual is None else str(actual))
             item.setForeground(Qt.GlobalColor.darkRed if actual is not None and actual < spin.value() and
                                not self.auto else Qt.GlobalColor.black)
+
+
+class StudentPickerDialog(QDialog):
+    """اختيار طلاب بعلامة صح (مثل من يعيد الامتحان للتحسين)، مع بحث وتحديد الكل."""
+
+    def __init__(self, parent, title: str, hint: str, students: list[tuple[int, str]], ok: str = "متابعة"):
+        from PySide6.QtWidgets import QListWidget, QListWidgetItem
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        layout = QVBoxLayout(self)
+        label = QLabel(hint)
+        label.setWordWrap(True)
+        layout.addWidget(label)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("بحث بالاسم")
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self._filter)
+        layout.addWidget(self.search)
+        self.list = QListWidget()
+        for student_id, text in students:
+            item = QListWidgetItem(text)
+            item.setData(Qt.ItemDataRole.UserRole, student_id)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Unchecked)
+            self.list.addItem(item)
+        self.list.itemChanged.connect(lambda *_: self._count())
+        layout.addWidget(self.list, 1)
+        row = QHBoxLayout()
+        self.count = QLabel()
+        row.addWidget(self.count)
+        row.addStretch()
+        for text, state in (("تحديد الكل", Qt.CheckState.Checked), ("إلغاء التحديد", Qt.CheckState.Unchecked)):
+            button = QPushButton(text)
+            button.clicked.connect(lambda _=False, s=state: self._set_all(s))
+            row.addWidget(button)
+        layout.addLayout(row)
+        buttons = QDialogButtonBox()
+        self.ok = buttons.addButton(ok, QDialogButtonBox.ButtonRole.AcceptRole)
+        buttons.addButton("إلغاء", QDialogButtonBox.ButtonRole.RejectRole)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self.resize(460, 560)
+        self._count()
+
+    def _items(self):
+        return [self.list.item(i) for i in range(self.list.count())]
+
+    def _filter(self, text: str) -> None:
+        from ..core.roster import name_key
+        needle = name_key(text)
+        for item in self._items():
+            item.setHidden(bool(needle) and needle not in name_key(item.text()))
+
+    def _set_all(self, state) -> None:
+        for item in self._items():
+            if not item.isHidden():
+                item.setCheckState(state)
+
+    def _count(self) -> None:
+        n = len(self.selected())
+        self.count.setText(f"المحدد: {n}")
+        self.ok.setEnabled(n > 0)
+
+    def selected(self) -> list[int]:
+        return [item.data(Qt.ItemDataRole.UserRole) for item in self._items()
+                if item.checkState() == Qt.CheckState.Checked]

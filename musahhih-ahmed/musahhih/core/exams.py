@@ -43,6 +43,9 @@ def marks_word(value: float) -> str:
     return "درجات" if 3 <= value <= 10 and value == int(value) else "درجة"
 
 
+IMPROVE = "improve"   # امتحان تحسين: تُعتمد الدرجة الأعلى بينه وبين الأصلي
+
+
 @dataclass(frozen=True)
 class Part:
     id: int
@@ -86,6 +89,7 @@ class Exam:
     questions_per_page: int = 0  # 0 = حسب المحتوى؛ N = كل صفحة فيها N أسئلة تملؤها (الأول ربعها)
     makeup_of: int | None = None  # امتحان ملحق: رقم الامتحان الأصلي الذي تُضاف إليه درجاته
     period: str = ""              # موقعه في السعي السنوي (انظر core/annual.py)؛ فارغ = يُستنتج تلقائياً
+    kind: str = ""                # للامتحان التابع: '' ملحق للغائبين، 'improve' تحسين (تُعتمد الدرجة الأعلى)
 
     @property
     def approved(self) -> bool:
@@ -93,7 +97,17 @@ class Exam:
 
     @property
     def is_makeup(self) -> bool:
+        """امتحان تابع لامتحان أصلي (ملحق أو تحسين): درجاته تدخل سجل الأصلي."""
         return self.makeup_of is not None
+
+    @property
+    def is_improvement(self) -> bool:
+        return self.makeup_of is not None and self.kind == IMPROVE
+
+    @property
+    def is_absent_makeup(self) -> bool:
+        """ملحق للغائبين: طلابه هم الغائبون عن الأصلي تلقائياً."""
+        return self.makeup_of is not None and self.kind != IMPROVE
 
 
 @dataclass(frozen=True)
@@ -125,7 +139,7 @@ def _exam(r: sqlite3.Row) -> Exam:
         r["id"], r["name"], r["subject"], r["section_id"], r["section_name"], r["grade_name"], r["exam_date"],
         r["total_marks"], r["duration_minutes"], r["school_name"], r["status"], r["sheets_file"],
         r["answer_count"], r["instructions"], r["label_style"], r["target_pages"],
-        r["page_per_question"], r["makeup_of"], r["period"],
+        r["page_per_question"], r["makeup_of"], r["period"], r["kind"],
     )
 
 
@@ -188,20 +202,23 @@ class ExamStore:
         return [_exam(r) for r in self.conn.execute(
             _EXAM_SELECT + " WHERE e.makeup_of = ? ORDER BY e.id", (self.root_of(exam_id),))]
 
-    def create_makeup(self, exam_id: int, exam_date: str) -> int:
+    def create_makeup(self, exam_id: int, exam_date: str, kind: str = "") -> int:
         """ينشئ امتحاناً ملحقاً (مسودة) بنسخة من أسئلة الأصلي وإعداداته، تُعدَّل قبل الاعتماد إن لزم."""
         root = self.get_exam(self.root_of(exam_id))
         if not root.approved:
             raise AppError("اعتمد الامتحان الأصلي أولاً.")
-        number = len(self.makeups(root.id)) + 1
-        name = f"{root.name} — ملحق" + (f" {number}" if number > 1 else "")
+        if kind not in ("", IMPROVE):
+            raise AppError("نوع الامتحان غير صالح.")
+        number = sum(m.kind == kind for m in self.makeups(root.id)) + 1
+        word = "تحسين" if kind == IMPROVE else "ملحق"
+        name = f"{root.name} — {word}" + (f" {number}" if number > 1 else "")
         with self.conn:
             cur = self.conn.execute(
                 "INSERT INTO exams (name, subject, section_id, exam_date, total_marks, duration_minutes, school_name,"
-                " answer_count, instructions, label_style, target_pages, page_per_question, makeup_of)"
+                " answer_count, instructions, label_style, target_pages, page_per_question, makeup_of, kind)"
                 " SELECT ?, subject, section_id, ?, total_marks, duration_minutes, school_name, answer_count,"
-                " instructions, label_style, target_pages, page_per_question, id FROM exams WHERE id = ?",
-                (name, exam_date, root.id),
+                " instructions, label_style, target_pages, page_per_question, id, ? FROM exams WHERE id = ?",
+                (name, exam_date, kind, root.id),
             )
             new_id = cur.lastrowid
             for q in self.conn.execute("SELECT * FROM questions WHERE exam_id = ? ORDER BY position, id",

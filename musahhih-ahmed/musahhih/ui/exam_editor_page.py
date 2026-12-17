@@ -11,13 +11,15 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.errors import AppError
-from ..core.exams import ExamStore, format_marks, part_letter, question_title
+from ..core.exams import IMPROVE, ExamStore, format_marks, part_letter, question_title
 from ..core.roster import Roster
 from ..core.settings import Settings
 from ..sheet import workflow
 from ..sheet.text import isolate_formulas
 from . import dialogs
-from .exam_dialogs import AlignmentDialog, DateDialog, ExamDialog, IntroDialog, LinesDialog, PartDialog
+from .exam_dialogs import (
+    AlignmentDialog, DateDialog, ExamDialog, IntroDialog, LinesDialog, PartDialog, StudentPickerDialog,
+)
 from .exams_page import ui_date
 
 ROLE_KIND = Qt.ItemDataRole.UserRole          # "question" أو "part"
@@ -105,6 +107,8 @@ class ExamEditorPage(QWidget):
         self.late_button = _button("أوراق الطلاب الجدد", self._late_students)
         self.makeup_button = _button("امتحان ملحق للغائبين", self._create_makeup)
         self.makeup_button.setToolTip("امتحان للطلاب الغائبين عن هذا الامتحان، تُضاف درجاته إلى سجله نفسه")
+        self.improve_button = _button("امتحان تحسين", self._create_improvement)
+        self.improve_button.setToolTip("امتحان يعيده طلاب تختارهم لتحسين درجاتهم؛ تُعتمد في السجل الدرجة الأعلى")
         self.late_button.setToolTip("طلاب أُضيفوا للشعبة بعد الاعتماد: يُضافون للامتحان وتُنشأ أوراقهم فقط")
         self.import_scans = _button("استيراد الأوراق الممسوحة", self.import_requested.emit)
         self.unapprove = _button("إلغاء الاعتماد", self._unapprove, "danger")
@@ -115,7 +119,7 @@ class ExamEditorPage(QWidget):
         root.addLayout(row)
         row = QHBoxLayout()
         row.setSpacing(8)
-        for b in (self.alignment, self.import_scans, self.makeup_button):
+        for b in (self.alignment, self.import_scans, self.makeup_button, self.improve_button):
             row.addWidget(b)
         row.addStretch()
         row.addWidget(self.unapprove)
@@ -138,9 +142,14 @@ class ExamEditorPage(QWidget):
             f"{exam.grade_name} / شعبة {exam.section_name}   ·   التاريخ: {ui_date(exam.exam_date)}{duration}"
             f"   ·   الحالة: {status}"
             + (f"\nامتحان ملحق لـ «{self.store.get_exam(exam.makeup_of).name}»: أوراقه للغائبين عن الأصلي فقط، "
-               "ودرجاته تُضاف إلى سجل الأصلي. عدّل الأسئلة إن كانت مختلفة ثم اعتمد." if exam.is_makeup else "")
+               "ودرجاته تُضاف إلى سجل الأصلي. عدّل الأسئلة إن كانت مختلفة ثم اعتمد." if exam.is_absent_makeup else "")
+            + (f"\nامتحان تحسين لـ «{self.store.get_exam(exam.makeup_of).name}»: أوراقه لمن تختارهم من الطلاب، "
+               "وفي سجل الأصلي تُعتمد الدرجة الأعلى بين الامتحانين. عدّل الأسئلة ثم اعتمد واختر الطلاب."
+               if exam.is_improvement else "")
         )
         self._is_makeup = exam.is_makeup
+        self._is_improvement = exam.is_improvement
+        self.late_button.setText("إضافة طلاب للتحسين" if exam.is_improvement else "أوراق الطلاب الجدد")
         select = select or self._current()
         self.tree.blockSignals(True)
         self.tree.clear()
@@ -209,6 +218,7 @@ class ExamEditorPage(QWidget):
         self.alignment.setVisible(not draft)
         self.late_button.setVisible(not draft)
         self.makeup_button.setVisible(not draft and not getattr(self, "_is_makeup", False))
+        self.improve_button.setVisible(not draft and not getattr(self, "_is_makeup", False))
         self.import_scans.setVisible(not draft)
         self.unapprove.setVisible(not draft)
 
@@ -347,8 +357,16 @@ class ExamEditorPage(QWidget):
         if not self._try(lambda: self.store.check_ready(self.exam_id)):
             return
         exam = self.store.get_exam(self.exam_id)
-        count = len(workflow.makeup_candidates(self.store, self.exam_id)) if exam.is_makeup \
-            else len(self.roster.list_students(exam.section_id))
+        chosen: list[int] | None = None
+        if exam.is_improvement:
+            chosen = self._pick_improvers(workflow.improvement_candidates(self.store, self.exam_id), "اعتماد")
+            if not chosen:
+                return
+            count = len(chosen)
+        elif exam.is_makeup:
+            count = len(workflow.makeup_candidates(self.store, self.exam_id))
+        else:
+            count = len(self.roster.list_students(exam.section_id))
         pages: list[int] = []
         if not self._try(lambda: pages.append(workflow.sheet_pages(self.store, self.exam_id))):
             return
@@ -376,7 +394,8 @@ class ExamEditorPage(QWidget):
             QApplication.processEvents()
 
         result: list[Path] = []
-        ok = self._try(lambda: result.append(workflow.approve(self.store, self.roster, self.exam_id, report)))
+        ok = self._try(lambda: result.append(
+            workflow.approve(self.store, self.roster, self.exam_id, report, student_ids=chosen)))
         progress.close()
         self.refresh()
         if ok:
@@ -416,9 +435,53 @@ class ExamEditorPage(QWidget):
                 self.store.create_makeup(self.exam_id, QDate.currentDate().toString("yyyy-MM-dd")))):
             self.load(created[0])
 
+    def _pick_improvers(self, candidates, ok: str) -> list[int]:
+        """يختار المدرّس من يعيد الامتحان؛ بجانب كل اسم درجته الحالية في سجل الأصلي."""
+        from ..core import results
+        root = self.store.root_of(self.exam_id)
+        current = {r.student_id: r for r in results.combined(self.store.conn, root).results}
+
+        def label(s):
+            r = current.get(s.student_id)
+            mark = "غائب" if r is None or r.absent else ("—" if r.final is None else format_marks(r.final))
+            return f"{s.full_name}   ({mark})"
+
+        dialog = StudentPickerDialog(
+            self, "طلاب امتحان التحسين",
+            "حدّد الطلاب الذين يعيدون الامتحان لتحسين درجاتهم (بجانب كل اسم درجته الحالية). "
+            "تُطبع أوراق المحددين فقط، وفي السجل تُعتمد الدرجة الأعلى.",
+            [(s.student_id, label(s)) for s in candidates], ok)
+        return dialog.selected() if dialog.exec() == QDialog.DialogCode.Accepted else []
+
+    def _create_improvement(self) -> None:
+        if not dialogs.confirm(
+            self,
+            "سيُنشأ امتحان تحسين (مسودة) بنسخة من أسئلة هذا الامتحان؛ عدّلها إن كانت مختلفة.\n"
+            "عند اعتماده تختار الطلاب الذين يعيدون الامتحان، فتُنشأ أوراقهم فقط.\n"
+            "بعد تصحيحه تظهر في سجل هذا الامتحان الدرجة الأعلى لكل طالب بين الامتحانين، "
+            "وهي التي تدخل السعي السنوي.",
+            yes="إنشاء امتحان التحسين", no="تراجع",
+        ):
+            return
+        from PySide6.QtCore import QDate
+        created: list[int] = []
+        if self._try(lambda: created.append(self.store.create_makeup(
+                self.exam_id, QDate.currentDate().toString("yyyy-MM-dd"), IMPROVE))):
+            self.load(created[0])
+
     def _late_students(self) -> None:
         late: list = []
         if not self._try(lambda: late.extend(workflow.late_students(self.store, self.roster, self.exam_id))):
+            return
+        if getattr(self, "_is_improvement", False):
+            if not late:
+                dialogs.info(self, "كل طلاب الامتحان الأصلي ضمن امتحان التحسين.")
+                return
+            chosen = self._pick_improvers(late, "إضافة وإنشاء أوراقهم")
+            result: list[Path] = []
+            if chosen and self._try(lambda: result.append(
+                    workflow.add_late_students(self.store, self.roster, self.exam_id, chosen))):
+                self._open_file(result[0])
             return
         if not late:
             dialogs.info(self, "كل طلاب الشعبة ضمن هذا الامتحان؛ لا يوجد طلاب جدد.")

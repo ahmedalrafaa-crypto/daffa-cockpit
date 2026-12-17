@@ -190,6 +190,20 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE exams ADD COLUMN period TEXT NOT NULL DEFAULT '';
     """,
+    # 14 — نوع الامتحان التابع: '' ملحق للغائبين، 'improve' امتحان تحسين تُعتمد فيه الدرجة الأعلى
+    """
+    ALTER TABLE exams ADD COLUMN kind TEXT NOT NULL DEFAULT '';
+    """,
+    # 15 — درجة تحسين من خارج البرنامج: درجة نهائية يُدخلها المدرّس يدوياً في السجل (تُعتمد الأعلى)
+    """
+    CREATE TABLE external_marks (
+        exam_id    INTEGER NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
+        student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+        value      REAL    NOT NULL,
+        updated_at TEXT    NOT NULL DEFAULT (datetime('now')),
+        PRIMARY KEY (exam_id, student_id)
+    );
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)
@@ -224,8 +238,9 @@ def open_db(path: Path | str) -> sqlite3.Connection:
     if current > SCHEMA_VERSION:
         conn.close()
         raise RuntimeError(
-            "قاعدة البيانات أُنشئت بإصدار أحدث من البرنامج. "
-            "يرجى تشغيل أحدث إصدار من البرنامج."
+            "قاعدة البيانات أُنشئت بإصدار أحدث من البرنامج "
+            f"(رقم قاعدة البيانات {current}، وهذا البرنامج يعرف حتى {SCHEMA_VERSION}). "
+            "بياناتك سليمة ولم يتغير فيها شيء: انسخ أحدث إصدار من البرنامج فوق هذا ثم شغّله."
         )
     if 0 < current < SCHEMA_VERSION and not in_memory:
         _backup_before_upgrade(conn, Path(path), current)
