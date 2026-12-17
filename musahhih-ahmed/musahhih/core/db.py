@@ -190,6 +190,10 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE exams ADD COLUMN period TEXT NOT NULL DEFAULT '';
     """,
+    # 14 — نوع الامتحان التابع: '' ملحق للغائبين، 'improve' امتحان تحسين تُعتمد فيه الدرجة الأعلى
+    """
+    ALTER TABLE exams ADD COLUMN kind TEXT NOT NULL DEFAULT '';
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

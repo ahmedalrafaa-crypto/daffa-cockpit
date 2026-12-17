@@ -5,7 +5,7 @@ import sqlite3
 from dataclasses import dataclass, replace
 from datetime import date
 
-from .exams import Exam, ExamStore, Question
+from .exams import IMPROVE, Exam, ExamStore, Question, format_marks
 from .grading import GRADED, GradingStore
 
 
@@ -19,7 +19,9 @@ class StudentResult:
     counted: list[bool]                      # هل يدخل السؤال في الدرجة النهائية (أجب عن N من M)
     final: float | None                      # None إن كان غائباً أو التصحيح ناقصاً
     partial: float                           # مجموع ما صُحح حتى الآن
-    source: str = ""                         # اسم الامتحان الملحق إن جاءت الدرجة منه
+    source: str = ""                         # اسم الامتحان الملحق أو التحسين إن جاءت الدرجة منه
+    source_kind: str = ""                    # '' ملحق، 'improve' تحسين
+    note: str = ""                           # توضيح للمدرّس (مثل درجتي الأصلي والتحسين)
 
     @property
     def complete(self) -> bool:
@@ -97,6 +99,7 @@ def build(conn: sqlite3.Connection, exam_id: int) -> Register:
 
 def combined(conn: sqlite3.Connection, exam_id: int) -> Register:
     """سجل الامتحان الأصلي مع درجات ملاحقه: الغائب عن الأصلي تؤخذ درجته من الملحق الذي حضره.
+    امتحان التحسين: تُعتمد الدرجة النهائية الأعلى بينه وبين ما سبقه (وللغائب درجة التحسين).
 
     إن اختلفت الدرجة الكلية للملحق عن الأصلي تُحوَّل درجته بالنسبة إلى درجة الأصلي.
     سجل الملحق نفسه (exam_id ملحق) يبقى سجله الخاص كما هو.
@@ -117,11 +120,25 @@ def combined(conn: sqlite3.Connection, exam_id: int) -> Register:
         part_map = {mp.id: rp.id for mq, rq in zip(makeup_questions, register.questions)
                     if len(mq.parts) == len(rq.parts) for mp, rp in zip(mq.parts, rq.parts)} if same_shape else {}
         updated = []
+        improve = makeup.kind == IMPROVE
         for r in register.results:
             m = extra.get(r.student_id)
-            if not r.absent or r.source or m is None:
+            if improve and m is not None and m.final is not None:
+                new = round(m.final * ratio, 2)
+                if r.final is not None and new <= r.final:      # درجته السابقة أعلى أو مساوية: تبقى
+                    updated.append(replace(r, note=f"أعاد للتحسين ({makeup.name}): {format_marks(new)}، "
+                                                   f"وبقيت درجته {format_marks(r.final)} لأنها الأعلى"))
+                    continue
+                if not r.absent and r.final is None:              # تصحيح الأصلي ناقص: لا مقارنة بعد
+                    updated.append(r)
+                    continue
+                before = "غائب" if r.absent else format_marks(r.final)
+                note = f"درجة التحسين {format_marks(new)} أعلى من السابقة ({before})"
+            elif not r.absent or r.source or m is None or improve:
                 updated.append(r)
                 continue
+            else:
+                note = ""
             def scale(v, ratio=ratio):
                 return None if v is None else round(v * ratio, 2)
             updated.append(replace(
@@ -129,6 +146,7 @@ def combined(conn: sqlite3.Connection, exam_id: int) -> Register:
                 questions=[scale(v) for v in m.questions] if same_shape else [None] * len(register.questions),
                 counted=m.counted if same_shape else [True] * len(register.questions),
                 final=scale(m.final), partial=scale(m.partial), source=makeup.name,
+                source_kind=makeup.kind, note=note,
             ))
         register = Register(root, register.questions, updated)
     return register

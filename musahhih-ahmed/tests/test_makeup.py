@@ -4,7 +4,7 @@ import pytest
 from musahhih.core import results
 from musahhih.core.errors import AppError
 from musahhih.core.grading import GradingStore
-from musahhih.core.roster import Roster
+from musahhih.core.roster import Roster, name_key
 from musahhih.core.scans import ScanStore
 from musahhih.scan import importer
 from musahhih.sheet import workflow
@@ -125,3 +125,83 @@ def test_marks_survive_deleting_original_scans(graded_exam, store, conn):
     assert {r.student_id for r in after.results if r.complete} == complete
     assert after.stats()["absent"] == 1
     assert len(workflow.makeup_candidates(store, exam)) == 1   # الغائب فعلاً فقط
+
+
+def test_improvement_exam_keeps_the_higher_mark(graded_exam, store, conn, tmp_path):
+    """امتحان تحسين لطالبين يختارهما المدرّس: تُعتمد الدرجة الأعلى بين الأصلي والتحسين."""
+    from musahhih.core import annual
+    from musahhih.core.exams import IMPROVE
+    from musahhih.core.results_export import status_text
+
+    exam, grading, students = graded_exam
+    _grade(grading, exam, store, lambda p: p.max_marks - 2)            # كل الحاضرين: 25 - 8 = 17
+    before = {r.student_id: r for r in results.combined(conn, exam).results}
+    present = [s for s in students if not before[s.student_id].absent]
+    up, down = present[0].student_id, present[1].student_id
+    absent = next(s.student_id for s in students if before[s.student_id].absent)
+
+    improve = store.create_makeup(exam, "2026-12-20", IMPROVE)
+    e = store.get_exam(improve)
+    assert e.is_improvement and not e.is_absent_makeup and e.name.endswith("تحسين")
+    assert [s.student_id for s in workflow.improvement_candidates(store, improve)] \
+        == [s.student_id for s in sorted(store.exam_students(exam), key=lambda s: name_key(s.full_name))]
+    with pytest.raises(AppError, match="اختر"):
+        workflow.approve(store, Roster(conn), improve)
+
+    pdf = workflow.approve(store, Roster(conn), improve, student_ids=[up, down, absent])
+    assert {s.student_id for s in store.exam_students(improve)} == {up, down, absent}
+    assert absent not in {s.student_id for s in workflow.late_students(store, Roster(conn), improve)}
+    _import(pdf, improve, conn, tmp_path, "i")
+    g = GradingStore(conn)
+    marks = {up: lambda p: p.max_marks, down: lambda p: p.max_marks - 3, absent: lambda p: p.max_marks - 1}
+    for s in g.students(improve):
+        for q in store.questions(improve):
+            g.save(improve, s.student_id, {p.id: marks[s.student_id](p) for p in q.parts})
+
+    after = {r.student_id: r for r in results.combined(conn, exam).results}
+    assert after[up].final == 25 and after[up].source == e.name and status_text(after[up]) == "مكتمل (تحسين)"
+    assert "17" in after[up].note
+    assert after[down].final == 17 and not after[down].source and "الأعلى" in after[down].note   # 13 أقل
+    assert after[absent].final == 21 and not after[absent].absent                               # الغائب: درجة التحسين
+    # السعي السنوي يأخذ الدرجة المعتمدة (الأعلى)
+    row = next(r for r in annual.build(conn, store.get_exam(exam).section_id, "2026-2027").rows if r.student_id == up)
+    assert row.scores[exam].value == 100
+    # الغائب الذي أدى التحسين لا يُرشَّح لملحق
+    assert absent not in {s.student_id for s in workflow.makeup_candidates(store, exam)}
+
+
+def test_improvement_from_editor_with_student_picker(graded_exam, store, conn, monkeypatch):
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QDesktopServices
+    from PySide6.QtWidgets import QDialog
+
+    from musahhih.ui import dialogs, exam_editor_page
+    from musahhih.ui.exam_dialogs import StudentPickerDialog
+    from musahhih.ui.main_window import MainWindow
+    monkeypatch.setattr(dialogs, "confirm", lambda *a, **k: True)
+    monkeypatch.setattr(dialogs, "info", lambda *a, **k: None)
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda *a: True)
+    exam, grading, students = graded_exam
+    _grade(grading, exam, store)
+    shown = []
+
+    class Picker(StudentPickerDialog):
+        def exec(self):
+            shown.append([self.list.item(i).text() for i in range(self.list.count())])
+            self.search.setText(students[0].full_name)     # البحث ثم «تحديد الكل» يحدد الظاهر فقط
+            self._set_all(Qt.CheckState.Checked)
+            return QDialog.DialogCode.Accepted
+    monkeypatch.setattr(exam_editor_page, "StudentPickerDialog", Picker)
+
+    window = MainWindow(conn)
+    window.editor.load(exam)
+    window.show_page(4)
+    assert window.editor.improve_button.isVisibleTo(window.editor)
+    window.editor.improve_button.click()
+    improve = window.editor.exam_id
+    assert store.get_exam(improve).is_improvement and "امتحان تحسين" in window.editor.info.text()
+    window.editor.approve.click()
+    assert [s.student_id for s in store.exam_students(improve)] == [students[0].student_id]
+    assert any("(17)" in t or "(25)" in t for t in shown[0])           # درجة كل طالب الحالية بجانب اسمه
+    assert window.editor.late_button.text() == "إضافة طلاب للتحسين"
+    assert not window.editor.improve_button.isVisibleTo(window.editor)

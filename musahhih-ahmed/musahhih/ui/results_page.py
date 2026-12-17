@@ -259,6 +259,8 @@ class ResultsPage(QWidget):
             final.setFont(bold)
             if not r.complete and not r.absent:
                 final.setToolTip(f"ما صُحح حتى الآن: {format_marks(r.partial)}")
+            elif r.note:
+                final.setToolTip(r.note)
             cells += [final, QTableWidgetItem(status_text(r))]
             for c, item in enumerate(cells):
                 if c == 1 or c == len(cells) - 1:
@@ -293,10 +295,15 @@ class ResultsPage(QWidget):
     def _completion_note(self) -> str:
         """هل اكتملت درجات الامتحان (مع ملحقه) لكل الطلاب؟ وإلا: من بقي وماذا يفعل المدرّس."""
         results_ = self.register.results
-        from_makeup = sum(bool(r.source) for r in results_)
+        from_makeup = sum(bool(r.source) and r.source_kind != "improve" for r in results_)
+        improved = sum(r.source_kind == "improve" for r in results_)
+        kept = sum(bool(r.note) and not r.source for r in results_)
         lines = []
         if from_makeup:
             lines.append(f"منها {from_makeup} درجة من الامتحان الملحق.")
+        if improved or kept:
+            lines.append(f"امتحان التحسين: تحسّنت درجة {improved}، وبقيت الدرجة الأصلية الأعلى لـ {kept} "
+                         "(مرّر المؤشر على الدرجة النهائية لترى الدرجتين).")
         absent = [r.full_name for r in results_ if r.absent]
         incomplete = sum(not r.absent and not r.complete for r in results_)
         if not absent and not incomplete:

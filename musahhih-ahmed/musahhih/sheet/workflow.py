@@ -70,13 +70,18 @@ def sheet_pages(store: ExamStore, exam_id: int) -> int:
 
 
 def approve(store: ExamStore, roster: Roster, exam_id: int,
-            progress: Callable[[int, int], None] | None = None) -> Path:
-    """يعتمد الامتحان وينشئ ملف أوراق جميع طلاب الشعبة."""
+            progress: Callable[[int, int], None] | None = None, student_ids: list[int] | None = None) -> Path:
+    """يعتمد الامتحان وينشئ ملف أوراق جميع طلاب الشعبة (الملحق: الغائبون؛ التحسين: من يختارهم المدرّس)."""
     store.check_ready(exam_id)
     exam = store.get_exam(exam_id)
     if exam.approved:
         raise AppError("الامتحان معتمد مسبقاً.")
-    if exam.is_makeup:
+    if exam.is_improvement:
+        chosen = set(student_ids or [])
+        students = [s for s in improvement_candidates(store, exam_id) if s.student_id in chosen]
+        if not students:
+            raise AppError("اختر الطلاب الذين يعيدون الامتحان للتحسين.")
+    elif exam.is_makeup:
         students = makeup_candidates(store, exam_id)
         if not students:
             raise AppError("لا يوجد طلاب غائبون عن الامتحان الأصلي ينتظرون الملحق؛ كل الطلاب لهم أوراق.")
@@ -105,9 +110,19 @@ def makeup_candidates(store: ExamStore, exam_id: int) -> list[ExamStudent]:
     return [s for s in store.exam_students(root) if s.student_id not in present | taken]
 
 
+def improvement_candidates(store: ExamStore, exam_id: int) -> list[ExamStudent]:
+    """كل طلاب الامتحان الأصلي، أبجدياً؛ المدرّس يختار منهم من يعيد الامتحان للتحسين."""
+    from ..core.roster import name_key
+    return sorted(store.exam_students(store.root_of(exam_id)), key=lambda s: (name_key(s.full_name), s.student_id))
+
+
 def late_students(store: ExamStore, roster: Roster, exam_id: int) -> list[ExamStudent]:
-    """طلاب أُضيفوا بعد اعتماد الامتحان فليسوا ضمنه (للملحق: غائبون جدد عن الأصلي)."""
+    """طلاب أُضيفوا بعد اعتماد الامتحان فليسوا ضمنه (للملحق: غائبون جدد عن الأصلي؛
+    للتحسين: بقية طلاب الأصلي ليختار منهم المدرّس)."""
     exam = store.get_exam(exam_id)
+    if exam.is_improvement:
+        present = {s.student_id for s in store.exam_students(exam_id)}
+        return [s for s in improvement_candidates(store, exam_id) if s.student_id not in present]
     if exam.is_makeup:
         present = {s.student_id for s in store.exam_students(exam_id)}
         return [s for s in makeup_candidates(store, exam_id) if s.student_id not in present]
@@ -124,7 +139,8 @@ def add_late_students(store: ExamStore, roster: Roster, exam_id: int, student_id
     students = [s for s in late_students(store, roster, exam_id)
                 if student_ids is None or s.student_id in student_ids]
     if not students:
-        raise AppError("لا يوجد في الشعبة طلاب جدد خارج هذا الامتحان.")
+        raise AppError("لا يوجد طلاب آخرون لإضافتهم لامتحان التحسين." if exam.is_improvement
+                       else "لا يوجد في الشعبة طلاب جدد خارج هذا الامتحان.")
     final = paths.exam_dir(exam_id) / f"sheets-new-{datetime.now():%Y%m%d-%H%M%S}.pdf"
     tmp = final.with_suffix(".tmp")
     _render(SheetRenderer(exam, store.questions(exam_id)), tmp, students)

@@ -18,7 +18,8 @@ def status_text(r) -> str:
     if r.absent:
         return "غائب"
     if getattr(r, "source", ""):
-        return "مكتمل (ملحق)" if r.complete else "ملحق — التصحيح ناقص"
+        word = "تحسين" if getattr(r, "source_kind", "") == "improve" else "ملحق"
+        return f"مكتمل ({word})" if r.complete else f"{word} — التصحيح ناقص"
     return "مكتمل" if r.complete else "التصحيح ناقص"
 
 
