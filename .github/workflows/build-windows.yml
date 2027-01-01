@@ -3,7 +3,7 @@ name: Build Windows EXE
 
 on:
   push:
-    branches: [master]
+    branches: [master, "ccr-*"]   # الفروع: بناء وفحص فقط، والنشر من master
     paths: ["musahhih-ahmed/**", ".github/workflows/build-windows.yml"]
   workflow_dispatch:
 
@@ -54,6 +54,7 @@ jobs:
           retention-days: 30
 
       - name: Publish release
+        if: github.ref == 'refs/heads/master'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
