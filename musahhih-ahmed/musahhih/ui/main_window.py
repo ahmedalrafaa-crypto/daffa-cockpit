@@ -13,6 +13,7 @@ from ..core.grading import GradingStore
 from ..core.roster import Roster
 from ..core.scans import ScanStore
 from ..core.settings import Settings
+from . import dialogs
 from .annual_page import AnnualPage
 from .archive_page import ArchivePage
 from .classes_page import ClassesPage
@@ -26,9 +27,7 @@ from .scan_page import ScanPage
 from .students_page import StudentsPage
 
 # أقسام لم تُنفَّذ بعد: تظهر معطّلة مع رقم مرحلتها، حتى لا يوجد زر شكلي.
-UPCOMING = [
-    ("النسخ الاحتياطي", 7),
-]
+UPCOMING: list[tuple[str, int]] = []
 
 
 class MainWindow(QMainWindow):
@@ -88,10 +87,14 @@ class MainWindow(QMainWindow):
         self.mobile_button = QPushButton("الدرجات على الموبايل")
         self.mobile_button.clicked.connect(self._mobile)
         side.addWidget(self.mobile_button)
+        self.backup_button = QPushButton("النسخ الاحتياطي")
+        self.backup_button.clicked.connect(self._backup)
+        side.addWidget(self.backup_button)
 
-        note = QLabel("أقسام قيد الإنجاز")
-        note.setObjectName("sidebarNote")
-        side.addWidget(note)
+        if UPCOMING:
+            note = QLabel("أقسام قيد الإنجاز")
+            note.setObjectName("sidebarNote")
+            side.addWidget(note)
         for text, phase in UPCOMING:
             button = QPushButton(f"{text}  (المرحلة {phase})")
             button.setEnabled(False)
@@ -146,8 +149,34 @@ class MainWindow(QMainWindow):
         from .sync_dialog import SyncDialog
         SyncDialog(self, self.conn).exec()
 
+    def _backup(self) -> None:
+        from .backup_dialog import BackupDialog
+        dialog = BackupDialog(self, self.conn)
+        dialog.exec()
+        if dialog.restored is not None:
+            self._finish_restore(dialog.restored.path)
+
+    def _finish_restore(self, path) -> None:
+        """تُغلق القاعدة ثم تُستبدل البيانات، ثم يُغلق البرنامج ليُعاد فتحه على البيانات المستعادة."""
+        from ..core import backup
+        from ..core.errors import AppError
+        self.sync_timer.stop()
+        self._closing_after_restore = True
+        self.conn.close()
+        try:
+            backup.restore(path)
+            dialogs.info(self, "تمت الاستعادة بنجاح.\nسيُغلق البرنامج الآن؛ افتحه من جديد.")
+        except AppError as exc:
+            dialogs.error(self, f"{exc}\n\nسيُغلق البرنامج الآن؛ افتحه من جديد.")
+        self.close()
+        from PySide6.QtWidgets import QApplication
+        QApplication.instance().quit()
+
     def closeEvent(self, event) -> None:
-        self._auto_sync()
+        if not getattr(self, "_closing_after_restore", False):
+            self._auto_sync()
+            from ..core import backup
+            backup.auto_backup(self.conn)
         super().closeEvent(event)
 
     def _new_exam(self) -> None:
