@@ -226,6 +226,10 @@ def print_marks(conn, exam_id: int, order: str, print_settings) -> tuple[Path, i
         raise AppError("لا توجد أوراق ممسوحة لهذا الامتحان.")
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     final = paths.exam_dir(exam_id) / f"marks-print-{stamp}.pdf"
+    n = 2
+    while final.exists():                      # طباعتان في الثانية نفسها (والأولى قد تكون مفتوحة)
+        final = paths.exam_dir(exam_id) / f"marks-print-{stamp}-{n}.pdf"
+        n += 1
     tmp = final.with_suffix(".tmp")
     try:
         write_overlay(tmp, [[OverlayItem(b, t) for b, t in p.items] for p in pages],
