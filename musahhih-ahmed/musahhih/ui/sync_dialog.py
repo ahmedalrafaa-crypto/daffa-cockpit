@@ -81,6 +81,11 @@ class SyncDialog(QDialog):
         folder = QFileDialog.getExistingDirectory(self, "اختر مجلداً داخل Google Drive", start)
         if not folder:
             return
+        try:
+            folder = str(mobile_sync.resolve_folder(folder))
+        except AppError as exc:
+            dialogs.error(self, str(exc))
+            return
         self.folder.setText(folder)
         self.settings.set(mobile_sync.FOLDER_KEY, folder)
         if not self.enabled.isChecked():

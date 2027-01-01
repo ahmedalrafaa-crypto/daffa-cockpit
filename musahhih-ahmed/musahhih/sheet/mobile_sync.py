@@ -83,10 +83,30 @@ def _annual_items(conn: sqlite3.Connection, absent_zero: bool) -> list[_Item]:
     return items
 
 
+# مجلدات خاصة في Google Drive لا يمكن إنشاء شيء فيها (نسخ احتياطي للأجهزة، محاريك مشتركة للقراءة...)
+_SPECIAL = {"other computers", "computers", "أجهزة الكمبيوتر الأخرى", "أجهزة كمبيوتر أخرى", "أجهزة الكمبيوتر",
+            "shared with me", "تمت مشاركتها معي"}
+_MY_DRIVE = ("My Drive", "ملفاتي", "drive الخاص بي", "Drive الخاص بي")
+WRONG_FOLDER = ("«{name}» مجلد خاص في Google Drive لا يقبل ملفات من البرامج.\n"
+                "اختر «My Drive» (أو «ملفاتي») أو مجلداً داخله.")
+
+
+def resolve_folder(folder: Path | str) -> Path:
+    """يصحح اختيار المجلد: جذر Google Drive (مثل G:\\) ← «My Drive» داخله؛ والمجلدات الخاصة مرفوضة."""
+    base = Path(folder)
+    for part in base.parts:
+        if part.strip().lower() in _SPECIAL:
+            raise AppError(WRONG_FOLDER.format(name=part))
+    for name in _MY_DRIVE:
+        if (base / name).is_dir():
+            return base / name
+    return base
+
+
 def sync(conn: sqlite3.Connection, folder: Path | str, force: bool = False) -> SyncResult:
     """يحدّث ملفات المجلد: يكتب الجديد والمتغير فقط، ويحذف ما أنشأه سابقاً ولم يعد له امتحان."""
     settings = Settings(conn)
-    base = Path(folder)
+    base = resolve_folder(folder)
     if not base.is_dir():
         raise AppError(f"مجلد المزامنة غير موجود:\n{base}\nتأكد أن Google Drive (أو OneDrive) يعمل على الحاسوب.")
     target = base / ROOT_NAME
@@ -97,6 +117,11 @@ def sync(conn: sqlite3.Connection, folder: Path | str, force: bool = False) -> S
     if state.get("__folder__") != str(target):
         state = {}                                          # مجلد جديد: اكتب كل شيء
     items = _register_items(conn) + _annual_items(conn, settings.get(annual.ABSENT_ZERO_KEY) == "1")
+    try:
+        target.mkdir(exist_ok=True)
+    except OSError:
+        raise AppError(f"تعذر إنشاء مجلد في:\n{base}\nاختر «My Drive» (أو «ملفاتي») داخل Google Drive، "
+                       "أو مجلداً عادياً داخله.") from None
     written = unchanged = removed = 0
     new_state = {"__folder__": str(target)}
     for item in items:
@@ -104,10 +129,14 @@ def sync(conn: sqlite3.Connection, folder: Path | str, force: bool = False) -> S
         if not force and state.get(item.relative) == item.signature and path.exists():
             unchanged += 1
         else:
-            path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_name(path.stem + ".tmp")
-            item.write(tmp)
-            os.replace(tmp, path)                           # لا يرى برنامج السحابة ملفاً نصف مكتوب
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                item.write(tmp)
+                os.replace(tmp, path)                       # لا يرى برنامج السحابة ملفاً نصف مكتوب
+            except OSError:
+                tmp.unlink(missing_ok=True)
+                raise AppError(f"تعذر حفظ الملف:\n{path}\nأغلقه إن كان مفتوحاً، ثم أعد المحاولة.") from None
             written += 1
         new_state[item.relative] = item.signature
     for relative in set(state) - set(new_state):

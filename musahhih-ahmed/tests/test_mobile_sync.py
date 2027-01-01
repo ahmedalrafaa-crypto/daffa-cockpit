@@ -73,3 +73,14 @@ def test_sync_dialog_from_sidebar(graded_exam, conn, tmp_path, monkeypatch):
     assert Settings(conn).get(mobile_sync.ENABLED_KEY) == "1"
     assert _files(tmp_path / mobile_sync.ROOT_NAME)
     window.close()                                                            # مزامنة عند الإغلاق بلا خطأ
+
+
+def test_google_drive_special_folders(graded_exam, conn, tmp_path):
+    drive = tmp_path / "G"
+    (drive / "Other computers").mkdir(parents=True)
+    (drive / "My Drive").mkdir()
+    with pytest.raises(AppError, match="My Drive"):
+        mobile_sync.sync(conn, drive / "Other computers")
+    assert mobile_sync.resolve_folder(drive) == drive / "My Drive"       # جذر القرص ← My Drive
+    result = mobile_sync.sync(conn, drive)
+    assert result.folder == drive / "My Drive" / mobile_sync.ROOT_NAME and result.written >= 1
