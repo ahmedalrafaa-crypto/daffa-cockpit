@@ -1,0 +1,68 @@
+# يبني «مصحّح أحمد» ملف EXE لويندوز بعد كل تحديث للفرع الرئيسي، ويفحصه، وينشره في Releases.
+name: Build Windows EXE
+
+on:
+  push:
+    branches: [master]
+    paths: ["musahhih-ahmed/**", ".github/workflows/build-windows.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: musahhih-ahmed
+        shell: pwsh
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: python -m pip install -r requirements.txt pyinstaller
+
+      - name: Tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q tests
+
+      - name: Build EXE
+        run: pyinstaller --noconfirm --clean packaging/musahhih.spec
+
+      - name: Self-test the EXE
+        run: |
+          $p = Start-Process -FilePath dist/MusahhihAhmed/MusahhihAhmed.exe -ArgumentList '--selftest', "$PWD/selftest.txt" -Wait -PassThru
+          Get-Content selftest.txt -Encoding utf8
+          if ($p.ExitCode -ne 0) { exit 1 }
+
+      - name: Package
+        id: package
+        run: python packaging/make_zip.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MusahhihAhmed-${{ steps.package.outputs.version }}-windows
+          path: musahhih-ahmed/${{ steps.package.outputs.zip }}
+          retention-days: 30
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = "${{ steps.package.outputs.version }}"
+          $zip = "${{ steps.package.outputs.zip }}"
+          $notes = "نزّل الملف MusahhihAhmed-$v-windows.zip ثم فك الضغط وشغّل MusahhihAhmed.exe.`n`nالتحديث: أغلق البرنامج، واستبدل مجلد البرنامج القديم بهذا المجلد. بياناتك محفوظة في مجلد منفصل ولا يمسّها التحديث."
+          gh release view "v$v" *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload "v$v" $zip --clobber
+          } else {
+            gh release create "v$v" $zip --title "مصحّح أحمد $v" --notes $notes --target $env:GITHUB_SHA
+          }

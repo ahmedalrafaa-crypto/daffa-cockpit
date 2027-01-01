@@ -265,3 +265,14 @@ musahhih-ahmed/
 - **الاستعادة**: اختر نسخة من القائمة (أو «استعادة من ملف…» على حاسوب جديد). يتحقق البرنامج من الملف، ويحفظ
   نسخة كاملة من وضعك الحالي في `backups` داخل مجلد البيانات، ثم يستبدل البيانات ويُغلق لتعيد فتحه.
 
+## ملف التشغيل EXE (بلا تثبيت Python)
+
+بعد كل تحديث للفرع الرئيسي يبني GitHub تلقائياً نسخة ويندوز ويفحصها وينشرها في صفحة **Releases** للمستودع
+باسم `MusahhihAhmed-<الإصدار>-windows.zip`.
+
+- التشغيل: فك الضغط ثم افتح `MusahhihAhmed.exe`. إن ظهر تحذير «Windows protected your PC» اضغط
+  **More info** ثم **Run anyway** (الملف غير موقّع رقمياً).
+- التحديث: أغلق البرنامج واستبدل مجلد `MusahhihAhmed` القديم بالجديد. البيانات في مجلد منفصل ولا يمسّها التحديث.
+- البناء يدوياً على ويندوز: `pip install -r requirements.txt pyinstaller` ثم
+  `pyinstaller --noconfirm --clean packaging/musahhih.spec`، والفحص: `MusahhihAhmed.exe --selftest report.txt`.
+

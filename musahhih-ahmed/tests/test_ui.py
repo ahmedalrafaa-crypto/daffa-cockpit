@@ -162,3 +162,12 @@ def test_light_theme_overrides_dark_system(qapp):
         assert icon in sheet
     icons = Path(sheet.split("url(")[1].split(")")[0]).parent
     assert (icons / "up.svg").exists() and (icons / "down.svg").exists()
+
+
+def test_selftest_runs_full_path(qapp, tmp_path, monkeypatch):
+    """الفحص الذاتي لملف EXE: إنشاء أوراق، قراءة QR، سجل، Excel، نسخة احتياطية، الواجهة."""
+    from musahhih import selftest
+    monkeypatch.setenv("MUSAHHIH_DATA", str(tmp_path))          # يُعاد بعد الاختبار
+    report = tmp_path / "report.txt"
+    assert selftest.run(report) == 0, report.read_text(encoding="utf-8")
+    assert report.read_text(encoding="utf-8").endswith("OK")

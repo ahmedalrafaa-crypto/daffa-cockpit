@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 DATA_ENV = "MUSAHHIH_DATA"
@@ -15,7 +16,15 @@ DATA_FOLDER_NAME = "MusahhihAhmed"
 CONFIG_FILE = "data_location.txt"
 
 
+def is_frozen() -> bool:
+    """يعمل من ملف EXE (PyInstaller)."""
+    return bool(getattr(sys, "frozen", False))
+
+
 def app_root() -> Path:
+    """مجلد البرنامج: مجلد ملف EXE، أو مجلد الشيفرة عند التشغيل بـ Python."""
+    if is_frozen():
+        return Path(sys.executable).resolve().parent
     return Path(__file__).resolve().parent.parent
 
 

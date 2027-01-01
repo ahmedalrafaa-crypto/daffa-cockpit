@@ -48,6 +48,11 @@ def create_app(argv: list[str]) -> QApplication:
 
 
 def main() -> int:
+    if len(sys.argv) >= 3 and sys.argv[1] == "--selftest":
+        from pathlib import Path
+
+        from .selftest import run
+        return run(Path(sys.argv[2]))
     app = create_app(sys.argv)
     try:
         conn = open_db(paths.db_path())
