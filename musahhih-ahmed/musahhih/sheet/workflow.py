@@ -115,7 +115,9 @@ def makeup_candidates(store: ExamStore, exam_id: int) -> list[ExamStudent]:
 def improvement_candidates(store: ExamStore, exam_id: int) -> list[ExamStudent]:
     """كل طلاب الامتحان الأصلي، أبجدياً؛ المدرّس يختار منهم من يعيد الامتحان للتحسين."""
     from ..core.roster import name_key
-    return sorted(store.exam_students(store.root_of(exam_id)), key=lambda s: (name_key(s.full_name), s.student_id))
+    root = store.root_of(exam_id)
+    students = store.exam_students(root) + store.section_newcomers(root)   # ومن أُضيف للشعبة بعد اعتماده
+    return sorted(students, key=lambda s: (name_key(s.full_name), s.student_id))
 
 
 def late_students(store: ExamStore, roster: Roster, exam_id: int) -> list[ExamStudent]:
@@ -156,7 +158,44 @@ def sheets_path(store: ExamStore, exam_id: int) -> Path:
     path = paths.data_dir() / (exam.sheets_file or "")
     if not exam.sheets_file or not path.exists():
         raise AppError("ملف أوراق الطلاب غير موجود.")
+    _refresh_sheets(store, exam_id, path)
     return path
+
+
+def _refresh_sheets(store: ExamStore, exam_id: int, path: Path) -> None:
+    """إن عُدّل اسم طالب بعد الاعتماد، أو أُضيف طلاب جدد للامتحان، يُعاد إنشاء ملف الأوراق بالأسماء الحالية
+    ولكل طلاب الامتحان. لا يُستبدل الملف إلا إذا خرجت مواضع الخانات مطابقة تماماً لما اعتُمد (ورمز QR لا يتغير)،
+    فالأوراق المطبوعة سابقاً تبقى صالحة للاستيراد والتصحيح."""
+    import pymupdf
+    renamed = store.conn.execute(
+        "SELECT COUNT(*) FROM exam_students es JOIN students st ON st.id = es.student_id"
+        " WHERE es.exam_id = ? AND st.full_name <> es.full_name", (exam_id,)).fetchone()[0]
+    students = store.exam_students(exam_id)
+    try:
+        with pymupdf.open(path) as doc:
+            pages = len(doc)
+    except Exception:
+        return
+    if not renamed and pages == len(students) * store.page_count(exam_id):
+        return
+    tmp = path.with_suffix(".refresh.tmp")
+    try:
+        boxes = _render(SheetRenderer(store.get_exam(exam_id), store.questions(exam_id)), tmp, students)
+    except Exception:
+        return                                           # يبقى الملف القديم كما هو
+    def key(b):
+        return (b.page, b.kind, b.question_id, b.part_id, round(b.x, 2), round(b.y, 2), round(b.w, 2), round(b.h, 2))
+    if sorted(map(key, boxes)) != sorted(map(key, store.layout(exam_id))):
+        tmp.unlink(missing_ok=True)
+        return
+    try:
+        _replace(tmp, path)
+    except AppError:
+        return                                           # الملف مفتوح في برنامج آخر: يُفتح القديم
+    with store.conn:
+        store.conn.execute(
+            "UPDATE exam_students SET full_name = (SELECT full_name FROM students WHERE id = student_id)"
+            " WHERE exam_id = ? AND student_id IN (SELECT id FROM students)", (exam_id,))
 
 
 def alignment_test(store: ExamStore, settings: Settings, exam_id: int) -> Path:

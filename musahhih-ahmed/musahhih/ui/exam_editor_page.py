@@ -147,6 +147,10 @@ class ExamEditorPage(QWidget):
                "وفي سجل الأصلي تُعتمد الدرجة الأعلى بين الامتحانين. عدّل الأسئلة ثم اعتمد واختر الطلاب."
                if exam.is_improvement else "")
         )
+        newcomers = self.store.section_newcomers(self.exam_id) if exam.approved and not exam.is_makeup else []
+        if newcomers:
+            self.info.setText(self.info.text() + f"\nفي الشعبة {len(newcomers)} طالب أُضيفوا بعد الاعتماد بلا أوراق: "
+                              + "، ".join(s.full_name for s in newcomers) + " — اضغط «أوراق الطلاب الجدد».")
         self._is_makeup = exam.is_makeup
         self._is_improvement = exam.is_improvement
         self.late_button.setText("إضافة طلاب للتحسين" if exam.is_improvement else "أوراق الطلاب الجدد")
