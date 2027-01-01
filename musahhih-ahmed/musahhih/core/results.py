@@ -73,7 +73,11 @@ def build(conn: sqlite3.Connection, exam_id: int) -> Register:
     present = {s.student_id for s in grading.students(exam_id)} | {
         sid for (sid, _), m in marks.items() if m.status == GRADED}
     results = []
-    for s in store.exam_students(exam_id):
+    # ومعهم طلاب أُضيفوا للشعبة بعد اعتماد الامتحان: يظهرون في سجله (غائبين ما لم تُدخل لهم درجة)
+    newcomers = store.section_newcomers(exam_id) if exam.approved and not exam.is_makeup else []
+    new_ids = {s.student_id for s in newcomers}
+    students = store.exam_students(exam_id) + newcomers
+    for s in students:
         parts: dict[int, float | None] = {}
         totals: list[float | None] = []
         for q in questions:
@@ -93,7 +97,9 @@ def build(conn: sqlite3.Connection, exam_id: int) -> Register:
         else:
             counted = counted_questions(totals, exam.answer_count)
             final = round(sum(t for t, c in zip(totals, counted) if c), 2)
-        results.append(StudentResult(s.student_id, s.full_name, absent, parts, totals, counted, final, partial))
+        note = "أُضيف للشعبة بعد اعتماد الامتحان؛ لم تُطبع له ورقة" if s.student_id in new_ids and absent else ""
+        results.append(StudentResult(s.student_id, s.full_name, absent, parts, totals, counted, final, partial,
+                                     note=note))
     return Register(exam, questions, results)
 
 

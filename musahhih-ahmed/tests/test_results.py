@@ -182,3 +182,17 @@ def test_printed_register_columns_name_then_final_then_questions(graded_exam, st
     order = [heads.index(t) for t in ("اسم الطالب", "النهائية<br>", "كتابةً", "السؤال الأول", "السؤال الثاني")]
     assert order == sorted(order, reverse=True)
     assert heads.split("<th")[-1].split(">", 1)[1].startswith("ت<")    # «ت» آخر عمود = أقصى اليمين
+
+
+def test_student_added_after_approval_appears_in_register(graded_exam, store, conn, roster):
+    """طالبة أُضيفت في «إدارة الطلاب» بعد اعتماد الامتحان تظهر في سجله غائبةً، ويمكن إدخال درجة لها."""
+    from musahhih.sheet import workflow
+    exam, grading, students = graded_exam
+    section = store.get_exam(exam).section_id
+    new_id = roster.add_student(section, "سارة جديدة")
+    rows = {r.student_id: r for r in results.combined(conn, exam).results}
+    assert new_id in rows and rows[new_id].absent and "بعد اعتماد" in rows[new_id].note
+    assert rows[new_id].full_name == "سارة جديدة"
+    assert new_id in {s.student_id for s in workflow.makeup_candidates(store, exam)}   # تدخل الملحق
+    results.set_external_marks(conn, exam, {new_id: 20})                              # أو درجة يدوية
+    assert {r.student_id: r.final for r in results.combined(conn, exam).results}[new_id] == 20
