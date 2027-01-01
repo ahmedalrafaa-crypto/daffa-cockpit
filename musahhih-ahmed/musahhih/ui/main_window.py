@@ -85,6 +85,9 @@ class MainWindow(QMainWindow):
         new_exam = QPushButton("＋ إنشاء امتحان جديد")
         new_exam.clicked.connect(self._new_exam)
         side.addWidget(new_exam)
+        self.mobile_button = QPushButton("الدرجات على الموبايل")
+        self.mobile_button.clicked.connect(self._mobile)
+        side.addWidget(self.mobile_button)
 
         note = QLabel("أقسام قيد الإنجاز")
         note.setObjectName("sidebarNote")
@@ -113,6 +116,15 @@ class MainWindow(QMainWindow):
         self.editor.import_requested.connect(lambda: (self.scan.select_exam(self.editor.exam_id), self.show_page(5)))
         self.show_page(0)
 
+        # مزامنة الدرجات مع مجلد السحابة (إن فُعّلت): بعد التشغيل بقليل ثم كل دقيقتين، وعند الإغلاق
+        from PySide6.QtCore import QTimer
+        self.conn = conn
+        self.sync_timer = QTimer(self)
+        self.sync_timer.setInterval(120_000)
+        self.sync_timer.timeout.connect(self._auto_sync)
+        self.sync_timer.start()
+        QTimer.singleShot(5_000, self._auto_sync)
+
     # زر الشريط ← رقم الصفحة (المحرّر صفحة داخلية بلا زر، ويُضاء زر «الامتحانات» عند فتحه)
     NAV_PAGES = {0: 0, 1: 1, 2: 2, 3: 3, 4: 5, 5: 6, 6: 7, 7: 10, 8: 8, 9: 9}
     PAGE_NAV = {0: 0, 1: 1, 2: 2, 3: 3, 4: 3, 5: 4, 6: 5, 7: 6, 10: 7, 8: 8, 9: 9}
@@ -125,6 +137,18 @@ class MainWindow(QMainWindow):
     def _open_section(self, section_id: int) -> None:
         self.show_page(2)
         self.students.show_section(section_id)
+
+    def _auto_sync(self) -> None:
+        from ..sheet import mobile_sync
+        mobile_sync.auto_sync(self.conn)
+
+    def _mobile(self) -> None:
+        from .sync_dialog import SyncDialog
+        SyncDialog(self, self.conn).exec()
+
+    def closeEvent(self, event) -> None:
+        self._auto_sync()
+        super().closeEvent(event)
 
     def _new_exam(self) -> None:
         self.show_page(3)
