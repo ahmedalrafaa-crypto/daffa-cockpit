@@ -392,6 +392,11 @@ class ResultsPage(QWidget):
         if improved or kept:
             lines.append(f"امتحان التحسين: تحسّنت درجة {improved}، وبقيت الدرجة الأصلية الأعلى لـ {kept} "
                          "(مرّر المؤشر على الدرجة النهائية لترى الدرجتين).")
+        newcomers = [r.full_name for r in results_ if r.absent and "بعد اعتماد" in r.note]
+        if newcomers:
+            lines.append(f"<span style='color:#b3261e'>أُضيفوا للشعبة بعد اعتماد الامتحان: {'، '.join(newcomers)}</span>"
+                         " — لطباعة أوراقهم: افتح الامتحان واضغط «أوراق الطلاب الجدد»، "
+                         "أو اكتب درجاتهم من «إدخال درجات تحسين…».")
         absent = [r.full_name for r in results_ if r.absent]
         incomplete = sum(not r.absent and not r.complete for r in results_)
         if not absent and not incomplete:

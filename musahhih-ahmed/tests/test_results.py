@@ -182,3 +182,82 @@ def test_printed_register_columns_name_then_final_then_questions(graded_exam, st
     order = [heads.index(t) for t in ("اسم الطالب", "النهائية<br>", "كتابةً", "السؤال الأول", "السؤال الثاني")]
     assert order == sorted(order, reverse=True)
     assert heads.split("<th")[-1].split(">", 1)[1].startswith("ت<")    # «ت» آخر عمود = أقصى اليمين
+
+
+def test_student_added_after_approval_appears_in_register(graded_exam, store, conn, roster):
+    """طالبة أُضيفت في «إدارة الطلاب» بعد اعتماد الامتحان تظهر في سجله غائبةً، ويمكن إدخال درجة لها."""
+    from musahhih.sheet import workflow
+    exam, grading, students = graded_exam
+    section = store.get_exam(exam).section_id
+    new_id = roster.add_student(section, "سارة جديدة")
+    rows = {r.student_id: r for r in results.combined(conn, exam).results}
+    assert new_id in rows and rows[new_id].absent and "بعد اعتماد" in rows[new_id].note
+    assert rows[new_id].full_name == "سارة جديدة"
+    assert new_id in {s.student_id for s in workflow.makeup_candidates(store, exam)}   # تدخل الملحق
+    results.set_external_marks(conn, exam, {new_id: 20})                              # أو درجة يدوية
+    assert {r.student_id: r.final for r in results.combined(conn, exam).results}[new_id] == 20
+
+
+def test_names_everywhere_after_rename_and_late_addition(graded_exam, store, conn, roster, tmp_path, monkeypatch):
+    """بعد اعتماد الامتحان: تعديل اسم طالبة وإضافة طالبة جديدة يظهران في كل مكان يحتاج الأسماء."""
+    import openpyxl
+
+    from musahhih.core import annual, printing
+    from musahhih.core.annual_export import export_annual_excel
+    from musahhih.core.grading import GradingStore
+    from musahhih.core.results_export import export_excel
+    from musahhih.core.scans import ScanStore
+    from musahhih.sheet import workflow
+    from musahhih.sheet.annual_pdf import annual_html
+    from musahhih.sheet.register_pdf import register_html
+    from musahhih.ui import dialogs
+    from musahhih.ui.main_window import MainWindow
+    from tests.test_makeup import _grade
+
+    exam, grading, students = graded_exam
+    _grade(grading, exam, store)
+    section = store.get_exam(exam).section_id
+    renamed, new = "زينب حسن كاظم الجبوري", "سارة جديدة"
+    roster.rename_student(students[0].student_id, renamed)
+    new_id = roster.add_student(section, new)
+
+    def has_both(names):
+        names = list(names)
+        assert renamed in names and new in names and students[0].full_name not in names, names
+
+    register = results.combined(conn, exam)
+    has_both(r.full_name for r in register.results)                              # سجل الدرجات
+    html = register_html(register, "الرابع العلمي", "أ")
+    assert renamed in html and new in html                                       # السجل المطبوع
+    export_excel(register, tmp_path / "r.xlsx", "الرابع العلمي", "أ")
+    has_both(c for row in openpyxl.load_workbook(tmp_path / "r.xlsx").active.iter_rows(values_only=True)
+             for c in row if isinstance(c, str))                                  # Excel السجل
+    report = annual.build(conn, section, "2026-2027")
+    has_both(r.full_name for r in report.rows)                                   # السعي السنوي
+    assert renamed in annual_html(report) and new in annual_html(report)          # السعي المطبوع
+    export_annual_excel(report, tmp_path / "a.xlsx")
+    has_both(c for row in openpyxl.load_workbook(tmp_path / "a.xlsx").active.iter_rows(values_only=True)
+             for c in row if isinstance(c, str))                                  # Excel السعي
+    assert new in {s.full_name for s in workflow.makeup_candidates(store, exam)}     # الملحق
+    has_both(s.full_name for s in workflow.improvement_candidates(store, exam))    # التحسين
+
+    # أوراق الطالبة الجديدة: «أوراق الطلاب الجدد» ثم تظهر في الاستيراد والتصحيح
+    assert [s.full_name for s in workflow.late_students(store, roster, exam)] == [new]
+    path = workflow.add_late_students(store, roster, exam)
+    assert path.exists() and store.section_newcomers(exam) == []
+    has_both(r.full_name for r in ScanStore(conn).student_report(exam))            # تقرير الاستيراد
+    assert new in {s.full_name for s in GradingStore(conn).absent(exam)}            # صفحة التصحيح
+    assert renamed in {s.full_name for s in GradingStore(conn).students(exam)}
+    assert renamed in {p.full_name for p in printing.build_pages(conn, exam, printing.ORDER_STUDENT)}  # الطباعة
+    has_both(r.full_name for r in results.combined(conn, exam).results)
+
+    # تنبيه في الشاشات لطالبة أُضيفت ولم تُطبع لها ورقة
+    another = roster.add_student(section, "هدى أخيرة")
+    monkeypatch.setattr(dialogs, "info", lambda *a, **k: None)
+    window = MainWindow(conn)
+    window.show_page(7)
+    window.results.select_exam(exam)
+    assert "هدى أخيرة" in window.results.summary.text() and "أوراق الطلاب الجدد" in window.results.summary.text()
+    window.editor.load(exam)
+    assert "هدى أخيرة" in window.editor.info.text()
+    assert another in {r.student_id for r in window.results.register.results}

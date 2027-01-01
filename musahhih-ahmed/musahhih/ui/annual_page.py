@@ -18,7 +18,7 @@ from ..core.settings import Settings
 from ..sheet.annual_pdf import write_annual_pdf
 from . import dialogs
 
-ABSENT_ZERO_KEY = "annual_absent_zero"
+ABSENT_ZERO_KEY = annual.ABSENT_ZERO_KEY
 AVERAGE_FILL = QColor("#eeeeee")
 ANNUAL_FILL = QColor("#dde7ee")
 

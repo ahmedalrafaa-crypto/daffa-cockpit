@@ -512,6 +512,14 @@ class ExamStore:
             )
         return len(new)
 
+    def section_newcomers(self, exam_id: int) -> list[ExamStudent]:
+        """طلاب الشعبة الحاليون الذين ليسوا ضمن الامتحان (أُضيفوا بعد اعتماده)، بترتيب إضافتهم."""
+        exam = self.get_exam(exam_id)
+        return [ExamStudent(r[0], r[1]) for r in self.conn.execute(
+            "SELECT id, full_name FROM students WHERE section_id = ? AND id NOT IN"
+            " (SELECT student_id FROM exam_students WHERE exam_id = ?) ORDER BY id",
+            (exam.section_id, exam_id))]
+
     def exam_students(self, exam_id: int) -> list[ExamStudent]:
         return [
             ExamStudent(r["student_id"], r["full_name"])

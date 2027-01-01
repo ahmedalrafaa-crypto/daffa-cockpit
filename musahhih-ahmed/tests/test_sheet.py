@@ -223,3 +223,31 @@ def test_question_total_box_is_labelled_and_distinct(approved, store):
         # الرأس الأسود فوق خانة المجموع مطبوع فعلاً
         head = _mm(_gray(doc[total.page - 1]), total.x + 1, total.y - g.TOTAL_HEAD_H + 0.6, total.w - 2, 1)
         assert np.median(head) < 100
+
+
+def test_sheets_file_follows_renames_and_late_students(approved, store, conn, roster):
+    """فتح ملف الأوراق بعد تعديل اسم أو إضافة طالب: يُعاد إنشاؤه بالأسماء الحالية ولكل الطلاب، بالمواضع نفسها."""
+    exam, path = approved
+    students = store.exam_students(exam)
+    per = store.page_count(exam)
+    layout = store.layout(exam)
+    assert workflow.sheets_path(store, exam) == path and len(pymupdf.open(path)) == len(students) * per
+    before = path.stat().st_mtime_ns
+    assert workflow.sheets_path(store, exam) and path.stat().st_mtime_ns == before     # لا تغيير: لا إعادة إنشاء
+
+    roster.rename_student(students[0].student_id, "اسم معدل جديد")
+    workflow.sheets_path(store, exam)
+    assert path.stat().st_mtime_ns != before
+    snapshot = conn.execute("SELECT full_name FROM exam_students WHERE exam_id = ? AND student_id = ?",
+                            (exam, students[0].student_id)).fetchone()[0]
+    assert snapshot == "اسم معدل جديد" and store.layout(exam) == layout
+
+    section = store.get_exam(exam).section_id
+    roster.add_student(section, "طالبة جديدة")
+    workflow.add_late_students(store, Roster(conn), exam)
+    workflow.sheets_path(store, exam)
+    assert len(pymupdf.open(path)) == (len(students) + 1) * per                  # الملف يشمل الجديدة
+    # QR الصفحة الأولى للطالب الأول لم يتغير
+    text, _, _ = cv2.QRCodeDetector().detectAndDecode(_gray(pymupdf.open(path)[0]))
+    code = qr_payload.decode(text)
+    assert code.student_id == students[0].student_id and code.page == 1

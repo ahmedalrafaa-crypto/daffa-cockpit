@@ -29,6 +29,7 @@ PERIOD_NAMES = {
 }
 
 OK, ABSENT, INCOMPLETE = "ok", "absent", "incomplete"
+ABSENT_ZERO_KEY = "annual_absent_zero"   # إعداد: الغياب بلا ملحق يُحتسب صفراً
 
 
 def guess_period(exam: Exam) -> str:
